@@ -1,0 +1,881 @@
+import React, { useEffect, useMemo, useRef } from "react";
+import {
+  Play,
+  Pause,
+  SkipBack,
+  SkipForward,
+  ChevronLeft,
+  ChevronRight,
+  Flag,
+  Crosshair,
+} from "lucide-react";
+import {
+  Clip,
+  FontInfo,
+  LookPresetInfo,
+  Project,
+  RuntimeInfo,
+  TextAnimation,
+  Track,
+  TransitionKind,
+  buildCssFilterFromGrade,
+  evaluateMotionAt,
+  evaluateZoomAt,
+  formatTimecode,
+  resolveFontFamily,
+} from "../types";
+
+interface PreviewPlayerProps {
+  project: Project;
+  runtime: RuntimeInfo;
+  looks: LookPresetInfo[];
+  fonts: FontInfo[];
+  playhead: number;
+  duration: number;
+  isPlaying: boolean;
+  pickingFocus: boolean;
+  onPickFocusPoint?: (fx: number, fy: number) => void;
+  onTogglePlay: () => void;
+  onSeek: (t: number) => void;
+  onSetInPoint: () => void;
+  onSetOutPoint: () => void;
+  onAddMarker: () => void;
+}
+
+interface TransitionPreviewEffect {
+  opacity: number;
+  clipPath?: string;
+  extraTransform?: string;
+  extraFilter?: string;
+  flashWhiteAlpha: number;
+}
+
+function evaluateTransitionPreview(
+  kind: TransitionKind | undefined,
+  relT: number,
+  dur: number
+): TransitionPreviewEffect {
+  if (!kind || dur <= 0.01 || relT >= dur) {
+    return { opacity: 1, flashWhiteAlpha: 0 };
+  }
+  const p = Math.max(0, Math.min(1, relT / dur));
+  const ease = 1 - Math.pow(1 - p, 2);
+
+  switch (kind) {
+    case "dissolve":
+    case "fade":
+      return { opacity: p, flashWhiteAlpha: 0 };
+    case "dipToBlack":
+      return { opacity: Math.max(0, (p - 0.35) / 0.65), flashWhiteAlpha: 0 };
+    case "fadeWhite":
+      return { opacity: Math.min(1, p * 1.4), flashWhiteAlpha: Math.sin(p * Math.PI) * 0.92 };
+    case "fadeGrays":
+      return {
+        opacity: p,
+        extraFilter: `grayscale(${((1 - p) * 100).toFixed(0)}%)`,
+        flashWhiteAlpha: 0,
+      };
+    case "wipe":
+      return { opacity: 1, clipPath: `inset(0 ${(1 - p) * 100}% 0 0)`, flashWhiteAlpha: 0 };
+    case "wipeRight":
+      return { opacity: 1, clipPath: `inset(0 0 0 ${(1 - p) * 100}%)`, flashWhiteAlpha: 0 };
+    case "wipeUp":
+      return { opacity: 1, clipPath: `inset(${(1 - p) * 100}% 0 0 0)`, flashWhiteAlpha: 0 };
+    case "wipeDown":
+      return { opacity: 1, clipPath: `inset(0 0 ${(1 - p) * 100}% 0)`, flashWhiteAlpha: 0 };
+    case "diagTl": {
+      const k = p * 200;
+      return {
+        opacity: 1,
+        clipPath: `polygon(0 0, ${Math.min(100, k)}% 0, ${Math.max(0, k - 100)}% 100%, 0 100%)`,
+        flashWhiteAlpha: 0,
+      };
+    }
+    case "slideLeft":
+    case "smoothLeft":
+      return {
+        opacity: kind === "smoothLeft" ? Math.min(1, p * 1.5) : 1,
+        extraTransform: `translateX(${((1 - ease) * 100).toFixed(1)}%)`,
+        flashWhiteAlpha: 0,
+      };
+    case "slideRight":
+    case "smoothRight":
+      return {
+        opacity: kind === "smoothRight" ? Math.min(1, p * 1.5) : 1,
+        extraTransform: `translateX(${(-(1 - ease) * 100).toFixed(1)}%)`,
+        flashWhiteAlpha: 0,
+      };
+    case "slideUp":
+      return {
+        opacity: 1,
+        extraTransform: `translateY(${((1 - ease) * 100).toFixed(1)}%)`,
+        flashWhiteAlpha: 0,
+      };
+    case "slideDown":
+      return {
+        opacity: 1,
+        extraTransform: `translateY(${(-(1 - ease) * 100).toFixed(1)}%)`,
+        flashWhiteAlpha: 0,
+      };
+    case "circleOpen":
+      return {
+        opacity: 1,
+        clipPath: `circle(${(p * 75).toFixed(1)}% at 50% 50%)`,
+        flashWhiteAlpha: 0,
+      };
+    case "circleClose":
+      return {
+        opacity: p,
+        clipPath: `circle(${((0.25 + p * 0.75) * 75).toFixed(1)}% at 50% 50%)`,
+        flashWhiteAlpha: 0,
+      };
+    case "radial":
+      return {
+        opacity: Math.min(1, p * 1.4),
+        clipPath: `circle(${(p * 78).toFixed(1)}% at 50% 50%)`,
+        flashWhiteAlpha: 0,
+      };
+    case "horzOpen": {
+      const m = ((1 - p) * 50).toFixed(1);
+      return { opacity: 1, clipPath: `inset(0 ${m}% 0 ${m}%)`, flashWhiteAlpha: 0 };
+    }
+    case "vertOpen": {
+      const m = ((1 - p) * 50).toFixed(1);
+      return { opacity: 1, clipPath: `inset(${m}% 0 ${m}% 0)`, flashWhiteAlpha: 0 };
+    }
+    case "zoomIn":
+      return {
+        opacity: Math.min(1, p * 1.4),
+        extraTransform: `scale(${(0.7 + 0.3 * ease).toFixed(3)})`,
+        flashWhiteAlpha: 0,
+      };
+    case "pixelize":
+      return {
+        opacity: p,
+        extraFilter: `blur(${((1 - p) * 6).toFixed(1)}px) contrast(${(100 + (1 - p) * 40).toFixed(0)}%)`,
+        flashWhiteAlpha: 0,
+      };
+    case "hBlur":
+      return {
+        opacity: Math.min(1, p * 1.3),
+        extraFilter: `blur(${((1 - p) * 14).toFixed(1)}px)`,
+        flashWhiteAlpha: 0,
+      };
+    case "squeezeH":
+      return {
+        opacity: Math.min(1, p * 1.5),
+        extraTransform: `scaleX(${Math.max(0.05, ease).toFixed(3)})`,
+        flashWhiteAlpha: 0,
+      };
+    case "hlSlice":
+      return {
+        opacity: Math.min(1, p * 1.3),
+        clipPath: `inset(0 ${(1 - p) * 100}% 0 0)`,
+        flashWhiteAlpha: 0,
+      };
+    default:
+      return { opacity: p, flashWhiteAlpha: 0 };
+  }
+}
+
+function computeClipFadeOpacity(clip: Clip, time: number): number {
+  let op = 1;
+  const rel = time - clip.start;
+  const rem = clip.start + clip.duration - time;
+  if (clip.fadeIn > 0.01 && rel < clip.fadeIn) {
+    op = Math.min(op, Math.max(0, rel / clip.fadeIn));
+  }
+  if (clip.fadeOut > 0.01 && rem < clip.fadeOut) {
+    op = Math.min(op, Math.max(0, rem / clip.fadeOut));
+  }
+  return op;
+}
+
+function computeTextAnimation(
+  anim: TextAnimation,
+  rel: number,
+  dur: number,
+  text: string
+): { opacity: number; transform: string; visibleText: string } {
+  const enter = Math.min(0.35, dur * 0.4);
+  const exit = Math.min(0.25, dur * 0.3);
+  const pIn = enter > 0.01 ? Math.max(0, Math.min(1, rel / enter)) : 1;
+  const pOut = exit > 0.01 ? Math.max(0, Math.min(1, (dur - rel) / exit)) : 1;
+  const easeOut = 1 - Math.pow(1 - pIn, 3);
+
+  if (anim === "fade") {
+    return { opacity: Math.min(pIn, pOut), transform: "", visibleText: text };
+  }
+  if (anim === "pop") {
+    const scale = pIn < 1 ? 0.72 + 0.34 * easeOut : 1;
+    const settled = pIn < 0.8 ? scale : 1 + (1 - pIn) * 0.25;
+    return {
+      opacity: Math.min(pIn * 1.4, pOut, 1),
+      transform: `scale(${settled.toFixed(3)})`,
+      visibleText: text,
+    };
+  }
+  if (anim === "slideUp") {
+    const dy = (1 - easeOut) * 28;
+    return {
+      opacity: Math.min(pIn, pOut),
+      transform: `translateY(${dy.toFixed(1)}px)`,
+      visibleText: text,
+    };
+  }
+  if (anim === "slideLeft") {
+    const dx = (1 - easeOut) * 44;
+    return {
+      opacity: Math.min(pIn, pOut),
+      transform: `translateX(${dx.toFixed(1)}px)`,
+      visibleText: text,
+    };
+  }
+  if (anim === "typewriter") {
+    const revealDur = Math.max(0.3, Math.min(dur * 0.75, text.length * 0.06));
+    const count = Math.max(1, Math.ceil((Math.min(rel, revealDur) / revealDur) * text.length));
+    return {
+      opacity: pOut,
+      transform: "",
+      visibleText: Array.from(text).slice(0, count).join(""),
+    };
+  }
+  return { opacity: 1, transform: "", visibleText: text };
+}
+
+/** Individual hardware-decoded video layer (allows true multi-track PiP!) */
+const VideoLayerElement: React.FC<{
+  clip: Clip;
+  mediaUrl: string;
+  playhead: number;
+  isPlaying: boolean;
+  filterCss: string;
+  zoomStyle: React.CSSProperties;
+}> = ({ clip, mediaUrl, playhead, isPlaying, filterCss, zoomStyle }) => {
+  const ref = useRef<HTMLVideoElement | null>(null);
+  const loadedUrl = useRef<string>("");
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || !mediaUrl) return;
+    if (loadedUrl.current !== mediaUrl) {
+      loadedUrl.current = mediaUrl;
+      el.src = mediaUrl;
+      el.load();
+    }
+    const desired = Math.max(
+      0,
+      clip.sourceStart + (playhead - clip.start) * clip.speed
+    );
+    el.playbackRate = Math.max(0.1, Math.min(16, clip.speed));
+    const drift = Math.abs(el.currentTime - desired);
+    if (!isPlaying) {
+      if (!el.paused) el.pause();
+      if (drift > 0.03) {
+        try {
+          el.currentTime = desired;
+        } catch {
+          /* wait for metadata */
+        }
+      }
+    } else {
+      if (drift > 0.18) {
+        try {
+          el.currentTime = desired;
+        } catch {
+          /* ignore */
+        }
+      }
+      if (el.paused) el.play().catch(() => {});
+    }
+  }, [clip, mediaUrl, playhead, isPlaying]);
+
+  return (
+    <video
+      ref={ref}
+      muted
+      playsInline
+      preload="auto"
+      style={{
+        width: "100%",
+        height: "100%",
+        objectFit: "cover",
+        filter: filterCss,
+        ...zoomStyle,
+      }}
+    />
+  );
+};
+
+/** Individual audio track stream (enables simultaneous voice + BGM + real-time auto-ducking!) */
+const AudioTrackPlayer: React.FC<{
+  clip: Clip | null;
+  track: Track;
+  mediaBaseUrl: string;
+  playhead: number;
+  isPlaying: boolean;
+  isDucked: boolean;
+}> = ({ clip, track, mediaBaseUrl, playhead, isPlaying, isDucked }) => {
+  const ref = useRef<HTMLAudioElement | null>(null);
+  const loadedUrl = useRef<string>("");
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    if (!clip || !clip.assetId) {
+      if (!el.paused) el.pause();
+      return;
+    }
+    const url = `${mediaBaseUrl}/media/${clip.assetId}`;
+    if (loadedUrl.current !== url) {
+      loadedUrl.current = url;
+      el.src = url;
+      el.load();
+    }
+    const desired = Math.max(
+      0,
+      clip.sourceStart + (playhead - clip.start) * clip.speed
+    );
+    const duckPenalty = isDucked ? track.duckDb : 0;
+    const totalDb = clip.gainDb + track.gainDb + duckPenalty;
+    const linearVol = Math.pow(10, totalDb / 20) * computeClipFadeOpacity(clip, playhead);
+    el.volume = Math.max(0, Math.min(1, linearVol));
+    el.playbackRate = Math.max(0.25, Math.min(4, clip.speed));
+
+    const drift = Math.abs(el.currentTime - desired);
+    if (!isPlaying) {
+      if (!el.paused) el.pause();
+    } else {
+      if (drift > 0.16) {
+        try {
+          el.currentTime = desired;
+        } catch {
+          /* ignore */
+        }
+      }
+      if (el.paused) el.play().catch(() => {});
+    }
+  }, [clip, track, mediaBaseUrl, playhead, isPlaying, isDucked]);
+
+  return <audio ref={ref} preload="auto" />;
+};
+
+export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
+  project,
+  runtime,
+  looks,
+  fonts,
+  playhead,
+  duration,
+  isPlaying,
+  pickingFocus,
+  onPickFocusPoint,
+  onTogglePlay,
+  onSeek,
+  onSetInPoint,
+  onSetOutPoint,
+  onAddMarker,
+}) => {
+  const frameRef = useRef<HTMLDivElement | null>(null);
+
+  const visibleVideoTracks = useMemo(
+    () => project.tracks.filter((t) => t.kind === "video" && !t.hidden),
+    [project.tracks]
+  );
+
+  // All active visual layers from bottom (V1) to top (V2, V3...) for true PiP compositing!
+  const activeVisualLayers = useMemo(() => {
+    const out: Clip[] = [];
+    for (const tr of visibleVideoTracks) {
+      const hit = project.clips.find(
+        (c) =>
+          c.trackId === tr.id &&
+          (c.kind === "video" || c.kind === "image" || c.kind === "solid") &&
+          playhead >= c.start - 0.001 &&
+          playhead < c.start + c.duration + 0.001
+      );
+      if (hit) out.push(hit);
+    }
+    return out;
+  }, [project.clips, visibleVideoTracks, playhead]);
+
+  const activeTitles = useMemo(() => {
+    const out: Clip[] = [];
+    for (const tr of visibleVideoTracks) {
+      for (const c of project.clips) {
+        if (
+          c.trackId === tr.id &&
+          c.kind === "text" &&
+          playhead >= c.start &&
+          playhead <= c.start + c.duration
+        ) {
+          out.push(c);
+        }
+      }
+    }
+    return out;
+  }, [project.clips, visibleVideoTracks, playhead]);
+
+  const activeCaption = useMemo(() => {
+    if (project.captionsHidden) return null;
+    return (
+      project.captions.find((c) => playhead >= c.start && playhead <= c.end) ??
+      null
+    );
+  }, [project.captions, project.captionsHidden, playhead]);
+
+  // Audible audio tracks + their active clips + ducking state
+  const audibleAudioLanes = useMemo(() => {
+    const audioTracks = project.tracks.filter((t) => t.kind === "audio");
+    const anySolo = audioTracks.some((t) => t.solo);
+    const activeByTrackId = new Map<string, Clip | null>();
+
+    const lanes = audioTracks
+      .filter((tr) => !tr.muted && (!anySolo || tr.solo))
+      .map((tr) => {
+        const hit =
+          project.clips.find(
+            (c) =>
+              c.trackId === tr.id &&
+              c.kind === "audio" &&
+              playhead >= c.start &&
+              playhead < c.start + c.duration
+          ) ?? null;
+        activeByTrackId.set(tr.id, hit);
+        return { track: tr, clip: hit };
+      });
+
+    return lanes.map((lane) => ({
+      ...lane,
+      isDucked: !!(
+        lane.track.duckUnder && activeByTrackId.get(lane.track.duckUnder)
+      ),
+    }));
+  }, [project.clips, project.tracks, playhead]);
+
+  const handleStageClick = (e: React.MouseEvent) => {
+    if (!pickingFocus || !onPickFocusPoint || !frameRef.current) return;
+    const rect = frameRef.current.getBoundingClientRect();
+    const fx = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    const fy = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+    onPickFocusPoint(
+      Math.round(fx * 100) / 100,
+      Math.round(fy * 100) / 100
+    );
+  };
+
+  const aspectRatio = project.width / Math.max(1, project.height);
+  const frameStep = 1 / Math.max(1, project.fps);
+
+  return (
+    <div className="panel-preview">
+      <div className="preview-stage">
+        <div
+          ref={frameRef}
+          className="preview-frame"
+          onClick={handleStageClick}
+          style={{
+            aspectRatio: `${project.width} / ${project.height}`,
+            width:
+              aspectRatio >= 1
+                ? "min(100%, calc((100vh - 455px) * 1.77))"
+                : "auto",
+            height: aspectRatio >= 1 ? "auto" : "100%",
+            maxWidth: "100%",
+            maxHeight: "100%",
+            cursor: pickingFocus ? "crosshair" : "default",
+          }}
+        >
+          {/* Multi-layer visual compositing (V1 bottom -> V2/V3 PiP overlays) */}
+          {activeVisualLayers.map((clip, idx) => {
+            const tf = clip.transform;
+            const staticScale = tf?.scale ?? 1;
+            const posX = (tf?.x ?? 0) * 100;
+            const posY = (tf?.y ?? 0) * 100;
+            const rot = tf?.rotation ?? 0;
+
+            const relT = Math.max(0, playhead - clip.start);
+            const { zoomScale, focusX, focusY } = evaluateZoomAt(tf, relT);
+            const motion = evaluateMotionAt(clip.motion, relT, clip.duration);
+            const trFx = evaluateTransitionPreview(
+              clip.transitionIn?.kind,
+              relT,
+              clip.transitionIn?.duration ?? 0
+            );
+            const opacity = computeClipFadeOpacity(clip, playhead) * trFx.opacity;
+            const gradeFilter = buildCssFilterFromGrade(clip.grade, looks);
+            const filterCss = [
+              gradeFilter !== "none" ? gradeFilter : "",
+              trFx.extraFilter || "",
+            ]
+              .filter(Boolean)
+              .join(" ") || "none";
+
+            const mask = clip.mask?.enabled ? clip.mask : null;
+            const isCircle = mask?.shape === "circle";
+            const borderRadius = isCircle
+              ? "50%"
+              : mask?.shape === "rounded"
+              ? `${Math.max(4, mask.cornerRadius * 0.45)}px`
+              : undefined;
+
+            // Combine camera motion + dynamic ZoomMove cleanly
+            const combinedScale = zoomScale * motion.scale;
+            const innerTransforms: string[] = [];
+            if (Math.abs(motion.txPct) > 0.01 || Math.abs(motion.tyPct) > 0.01) {
+              innerTransforms.push(
+                `translate(${motion.txPct.toFixed(2)}%, ${motion.tyPct.toFixed(2)}%)`
+              );
+            }
+            if (Math.abs(motion.rotDeg) > 0.01) {
+              innerTransforms.push(`rotate(${motion.rotDeg.toFixed(2)}deg)`);
+            }
+            if (Math.abs(combinedScale - 1) > 0.001) {
+              innerTransforms.push(`scale(${combinedScale.toFixed(4)})`);
+            }
+            const zoomStyle: React.CSSProperties =
+              innerTransforms.length > 0
+                ? {
+                    transform: innerTransforms.join(" "),
+                    transformOrigin:
+                      zoomScale > 1.001
+                        ? `${(focusX * 100).toFixed(1)}% ${(focusY * 100).toFixed(1)}%`
+                        : "50% 50%",
+                  }
+                : {};
+
+            const mediaUrl = clip.assetId
+              ? `${runtime.mediaBaseUrl}/media/${clip.assetId}`
+              : "";
+
+            return (
+              <div
+                key={clip.id}
+                style={{
+                  position: "absolute",
+                  left: "50%",
+                  top: "50%",
+                  width: isCircle
+                    ? `${staticScale * (100 / Math.max(1, aspectRatio))}%`
+                    : `${staticScale * 100}%`,
+                  height: `${staticScale * 100}%`,
+                  transform: `translate(calc(-50% + ${posX}%), calc(-50% + ${posY}%)) rotate(${rot}deg) ${trFx.extraTransform ?? ""}`,
+                  overflow: "hidden",
+                  borderRadius,
+                  border:
+                    mask && mask.borderWidth > 0
+                      ? `${Math.max(1, mask.borderWidth * 0.5)}px solid ${mask.borderColor}`
+                      : undefined,
+                  boxShadow:
+                    mask && mask.shadow
+                      ? "0 10px 28px rgba(0,0,0,0.65)"
+                      : undefined,
+                  opacity,
+                  clipPath: trFx.clipPath,
+                  zIndex: idx + 1,
+                }}
+              >
+                {clip.kind === "video" && (
+                  <VideoLayerElement
+                    clip={clip}
+                    mediaUrl={mediaUrl}
+                    playhead={playhead}
+                    isPlaying={isPlaying}
+                    filterCss={filterCss}
+                    zoomStyle={zoomStyle}
+                  />
+                )}
+                {clip.kind === "image" && mediaUrl && (
+                  <img
+                    src={mediaUrl}
+                    alt={clip.name}
+                    style={{
+                      width: "100%",
+                      height: "100%",
+                      objectFit: "cover",
+                      filter: filterCss,
+                      ...zoomStyle,
+                    }}
+                  />
+                )}
+                {clip.kind === "solid" && (
+                  <div
+                    style={{
+                      width: "100%",
+                      height: "100%",
+                      background: clip.color || "#1f2937",
+                      ...zoomStyle,
+                    }}
+                  />
+                )}
+                {/* Vignette overlay for VigPulse motion */}
+                {motion.vignetteAlpha > 0.01 && (
+                  <div
+                    style={{
+                      position: "absolute",
+                      inset: 0,
+                      pointerEvents: "none",
+                      background: `radial-gradient(circle, rgba(0,0,0,0) 42%, rgba(0,0,0,${motion.vignetteAlpha.toFixed(2)}) 100%)`,
+                    }}
+                  />
+                )}
+                {/* Flash white overlay for fadeWhite transition */}
+                {trFx.flashWhiteAlpha > 0.01 && (
+                  <div
+                    style={{
+                      position: "absolute",
+                      inset: 0,
+                      pointerEvents: "none",
+                      background: `rgba(255,255,255,${trFx.flashWhiteAlpha.toFixed(2)})`,
+                    }}
+                  />
+                )}
+              </div>
+            );
+          })}
+
+          {activeVisualLayers.length === 0 &&
+            activeTitles.length === 0 &&
+            !activeCaption && (
+              <div
+                style={{
+                  color: "#4b5263",
+                  fontSize: 13,
+                  textAlign: "center",
+                  padding: 20,
+                }}
+              >
+                {project.clips.length === 0
+                  ? "导入本地视频或使用右侧「配音 · 字幕」快速开始剪辑"
+                  : "当前时间点无画面"}
+              </div>
+            )}
+
+          {/* Animated Text Titles */}
+          {activeTitles.map((tClip) => {
+            const st = tClip.text;
+            if (!st) return null;
+            const rel = Math.max(0, playhead - tClip.start);
+            const anim = computeTextAnimation(
+              st.animation || "none",
+              rel,
+              tClip.duration,
+              st.text
+            );
+            const op = computeClipFadeOpacity(tClip, playhead) * anim.opacity;
+            return (
+              <div
+                key={tClip.id}
+                style={{
+                  position: "absolute",
+                  left: `${st.x * 100}%`,
+                  top: `${st.y * 100}%`,
+                  transform: `translate(-50%, -50%) ${anim.transform}`,
+                  color: st.color,
+                  fontFamily: resolveFontFamily(fonts, st.fontId),
+                  fontSize: `${Math.max(14, st.fontSize * 0.46)}px`,
+                  fontWeight: st.bold ? 700 : 400,
+                  opacity: op,
+                  textAlign: "center",
+                  whiteSpace: "pre-wrap",
+                  pointerEvents: "none",
+                  zIndex: 40,
+                  padding: st.bgBox ? "6px 14px" : undefined,
+                  borderRadius: st.bgBox ? 8 : undefined,
+                  background: st.bgBox ? `${st.bgColor}b0` : undefined,
+                  textShadow: st.shadow
+                    ? "0 2px 10px rgba(0,0,0,0.85)"
+                    : undefined,
+                  WebkitTextStroke: st.outline
+                    ? "1.1px rgba(0,0,0,0.85)"
+                    : undefined,
+                }}
+              >
+                {anim.visibleText}
+              </div>
+            );
+          })}
+
+          {/* Real-time Styled Caption Overlay (CC Track) */}
+          {activeCaption && (() => {
+            const cs = project.captionStyle;
+            const rel = Math.max(0, playhead - activeCaption.start);
+            const dur = Math.max(0.1, activeCaption.end - activeCaption.start);
+            const anim = computeTextAnimation(
+              cs.animation || "fade",
+              rel,
+              dur,
+              activeCaption.text
+            );
+            const bgAlphaHex = Math.round(
+              Math.max(0, Math.min(1, cs.bgOpacity)) * 255
+            )
+              .toString(16)
+              .padStart(2, "0");
+            return (
+              <div
+                style={{
+                  position: "absolute",
+                  left: "50%",
+                  top: `${cs.y * 100}%`,
+                  transform: `translate(-50%, -50%) ${anim.transform}`,
+                  maxWidth: "88%",
+                  padding: cs.bgOpacity > 0.02 ? "5px 14px" : "2px 6px",
+                  borderRadius: 8,
+                  background:
+                    cs.bgOpacity > 0.02
+                      ? `${cs.bgColor}${bgAlphaHex}`
+                      : "transparent",
+                  color: cs.color,
+                  fontFamily: resolveFontFamily(fonts, cs.fontId),
+                  fontSize: `${Math.max(13, cs.fontSize * 0.42)}px`,
+                  fontWeight: 700,
+                  textAlign: "center",
+                  lineHeight: 1.35,
+                  opacity: anim.opacity,
+                  pointerEvents: "none",
+                  zIndex: 45,
+                  textShadow: cs.outline
+                    ? "0 1px 6px rgba(0,0,0,0.95)"
+                    : undefined,
+                }}
+              >
+                {anim.visibleText}
+              </div>
+            );
+          })()}
+
+          {/* Interactive Focus Picker Banner */}
+          {pickingFocus && (
+            <div
+              style={{
+                position: "absolute",
+                top: 10,
+                left: "50%",
+                transform: "translateX(-50%)",
+                background: "rgba(245, 158, 11, 0.92)",
+                color: "#111317",
+                fontWeight: 700,
+                fontSize: 12,
+                padding: "5px 12px",
+                borderRadius: 999,
+                display: "flex",
+                alignItems: "center",
+                gap: 6,
+                zIndex: 60,
+                pointerEvents: "none",
+              }}
+            >
+              <Crosshair size={14} /> 点击画面中你想放大的重点区域
+            </div>
+          )}
+
+          {/* Simultaneous Audio Track Players with Live Ducking */}
+          {audibleAudioLanes.map((lane) => (
+            <AudioTrackPlayer
+              key={lane.track.id}
+              clip={lane.clip}
+              track={lane.track}
+              mediaBaseUrl={runtime.mediaBaseUrl}
+              playhead={playhead}
+              isPlaying={isPlaying}
+              isDucked={lane.isDucked}
+            />
+          ))}
+        </div>
+      </div>
+
+      <div className="transport-bar">
+        <div
+          className="tabular"
+          style={{ fontSize: 13, color: "var(--accent)", minWidth: 160 }}
+        >
+          {formatTimecode(playhead, project.fps)}
+          <span style={{ color: "var(--text-muted)", marginLeft: 8 }}>
+            / {formatTimecode(duration, project.fps)}
+          </span>
+        </div>
+
+        <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+          <button
+            className="btn-icon"
+            title="跳至开头 (Home)"
+            onClick={() => onSeek(0)}
+          >
+            <SkipBack size={15} />
+          </button>
+          <button
+            className="btn-icon"
+            title="上一帧 (←)"
+            onClick={() => onSeek(Math.max(0, playhead - frameStep))}
+          >
+            <ChevronLeft size={16} />
+          </button>
+          <button
+            className="btn btn-primary"
+            style={{ padding: "5px 14px", borderRadius: 20 }}
+            title="播放 / 暂停 (Space)"
+            onClick={onTogglePlay}
+          >
+            {isPlaying ? <Pause size={14} /> : <Play size={14} />}
+          </button>
+          <button
+            className="btn-icon"
+            title="下一帧 (→)"
+            onClick={() =>
+              onSeek(
+                Math.min(
+                  Math.max(duration, playhead + frameStep),
+                  playhead + frameStep
+                )
+              )
+            }
+          >
+            <ChevronRight size={16} />
+          </button>
+          <button
+            className="btn-icon"
+            title="跳至末尾 (End)"
+            onClick={() => onSeek(duration)}
+          >
+            <SkipForward size={15} />
+          </button>
+        </div>
+
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 4,
+            minWidth: 160,
+            justifyContent: "flex-end",
+          }}
+        >
+          <button
+            className="btn"
+            style={{ padding: "3px 7px", fontSize: 11 }}
+            title="标记入点 (I)"
+            onClick={onSetInPoint}
+          >
+            I
+          </button>
+          <button
+            className="btn"
+            style={{ padding: "3px 7px", fontSize: 11 }}
+            title="标记出点 (O)"
+            onClick={onSetOutPoint}
+          >
+            O
+          </button>
+          <button
+            className="btn-icon"
+            title="添加时间标记 (M)"
+            onClick={onAddMarker}
+          >
+            <Flag size={13} />
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
