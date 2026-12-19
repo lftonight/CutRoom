@@ -57,6 +57,8 @@ interface InspectorProps {
   sfxCatalog: SfxInfo[];
   transitions: TransitionPresetInfo[];
   motions: MotionPresetInfo[];
+  activeTab: "inspector" | "fx" | "voice" | "mcp";
+  onTabChange: (tab: "inspector" | "fx" | "voice" | "mcp") => void;
   playhead: number;
   selectedClip: Clip | null;
   selectedCaption: CaptionItem | null;
@@ -112,6 +114,72 @@ const ANIM_OPTIONS: Array<{ v: TextAnimation; l: string }> = [
   { v: "typewriter", l: "打字机" },
 ];
 
+/** Interactive Pro Color Wheel (Editroom / DaVinci style) */
+const ColorWheel: React.FC<{
+  label: string;
+  nx: number; // -1 .. 1
+  ny: number; // -1 .. 1
+  onChange: (nx: number, ny: number) => void;
+  onReset: () => void;
+}> = ({ label, nx, ny, onChange, onReset }) => {
+  const ringRef = useRef<HTMLDivElement | null>(null);
+
+  const updateFromClient = (clientX: number, clientY: number) => {
+    const el = ringRef.current;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    const cx = r.left + r.width / 2;
+    const cy = r.top + r.height / 2;
+    const radius = r.width / 2 - 5;
+    let dx = (clientX - cx) / radius;
+    let dy = (clientY - cy) / radius;
+    const mag = Math.hypot(dx, dy);
+    if (mag > 1) {
+      dx /= mag;
+      dy /= mag;
+    }
+    onChange(dx, dy);
+  };
+
+  const handleMouseDown = (e: React.MouseEvent) => {
+    e.preventDefault();
+    updateFromClient(e.clientX, e.clientY);
+    const onMove = (ev: MouseEvent) => updateFromClient(ev.clientX, ev.clientY);
+    const onUp = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
+
+  const clampX = Math.max(-1, Math.min(1, nx));
+  const clampY = Math.max(-1, Math.min(1, ny));
+
+  return (
+    <div className="color-wheel-wrap">
+      <div
+        ref={ringRef}
+        className="color-wheel-ring"
+        title={`拖动调节 ${label} · 双击复位`}
+        onMouseDown={handleMouseDown}
+        onDoubleClick={onReset}
+      >
+        <div className="color-wheel-inner">
+          <div
+            className="color-wheel-puck"
+            style={{
+              left: `${50 + clampX * 40}%`,
+              top: `${50 + clampY * 40}%`,
+            }}
+          />
+        </div>
+      </div>
+      <span className="color-wheel-label">{label}</span>
+    </div>
+  );
+};
+
 export const Inspector: React.FC<InspectorProps> = ({
   project,
   runtime,
@@ -120,6 +188,8 @@ export const Inspector: React.FC<InspectorProps> = ({
   sfxCatalog,
   transitions,
   motions,
+  activeTab,
+  onTabChange,
   playhead,
   selectedClip,
   selectedCaption,
@@ -152,7 +222,8 @@ export const Inspector: React.FC<InspectorProps> = ({
   onSetSequence,
   onSeek,
 }) => {
-  const [tab, setTab] = useState<"inspector" | "fx" | "voice" | "mcp">("inspector");
+  const tab = activeTab;
+  const setTab = onTabChange;
   const [fxSubTab, setFxSubTab] = useState<"motion" | "transition" | "sfx">("motion");
   const [playingSfxId, setPlayingSfxId] = useState<string | null>(null);
   const [addingSfxId, setAddingSfxId] = useState<string | null>(null);
@@ -299,44 +370,32 @@ export const Inspector: React.FC<InspectorProps> = ({
   };
 
   return (
-    <div className="panel-inspector" style={{ width: 344 }}>
-      <div className="panel-header" style={{ padding: "6px 8px" }}>
-        <div className="tabs" style={{ width: "100%", justifyContent: "space-between", gap: 2 }}>
+    <div className="panel-inspector">
+      <div className="panel-header" style={{ padding: "0 8px" }}>
+        <div className="tabs">
           <button
             className={`tab-btn ${tab === "inspector" ? "active" : ""}`}
-            style={{ padding: "4px 6px", fontSize: 11.5 }}
             onClick={() => setTab("inspector")}
           >
-            <span style={{ display: "inline-flex", alignItems: "center", gap: 3 }}>
-              <Sliders size={11} /> 属性
-            </span>
+            <Sliders size={11} /> 属性
           </button>
           <button
             className={`tab-btn ${tab === "fx" ? "active" : ""}`}
-            style={{ padding: "4px 6px", fontSize: 11.5 }}
             onClick={() => setTab("fx")}
           >
-            <span style={{ display: "inline-flex", alignItems: "center", gap: 3 }}>
-              <Wand2 size={11} /> 特效·音效
-            </span>
+            <Wand2 size={11} /> 特效·音效
           </button>
           <button
             className={`tab-btn ${tab === "voice" ? "active" : ""}`}
-            style={{ padding: "4px 6px", fontSize: 11.5 }}
             onClick={() => setTab("voice")}
           >
-            <span style={{ display: "inline-flex", alignItems: "center", gap: 3 }}>
-              <Mic size={11} /> 配音·字幕
-            </span>
+            <Mic size={11} /> 配音·字幕
           </button>
           <button
             className={`tab-btn ${tab === "mcp" ? "active" : ""}`}
-            style={{ padding: "4px 6px", fontSize: 11.5 }}
             onClick={() => setTab("mcp")}
           >
-            <span style={{ display: "inline-flex", alignItems: "center", gap: 3 }}>
-              <Bot size={11} /> MCP
-            </span>
+            <Bot size={11} /> MCP
           </button>
         </div>
       </div>
@@ -1236,20 +1295,248 @@ export const Inspector: React.FC<InspectorProps> = ({
 
         {tab === "inspector" && !selectedCaption && selectedClip && (
           <div>
-            <div className="section-title">片段信息</div>
-            <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 4 }}>
-              {selectedClip.name}
-            </div>
-            <div className="tabular" style={{ fontSize: 11, color: "var(--text-muted)", marginBottom: 8 }}>
-              起点 {selectedClip.start.toFixed(2)}s · 时长 {selectedClip.duration.toFixed(2)}s
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 4 }}>
+              <div
+                style={{
+                  fontSize: 12.5,
+                  fontWeight: 600,
+                  color: "#f4f4f5",
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                  whiteSpace: "nowrap",
+                }}
+              >
+                {selectedClip.name}
+              </div>
+              <span className="tabular" style={{ fontSize: 10.5, color: "var(--text-muted)", flexShrink: 0 }}>
+                {selectedClip.duration.toFixed(2)}s
+              </span>
             </div>
 
-            {/* VISUAL TRANSFORM + ZOOM MOVES + MASK */}
+            {/* FADE (Editroom-style top section) */}
+            <div className="section-title">FADE · 淡入淡出</div>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+              <div className="field">
+                <div className="field-row">
+                  <span>Fade In</span>
+                  <span className="tabular">{selectedClip.fadeIn.toFixed(2)}s</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={Math.min(5, selectedClip.duration)}
+                  step={0.05}
+                  value={selectedClip.fadeIn}
+                  onChange={(e) =>
+                    onSetAudio(selectedClip.id, undefined, Number(e.target.value), undefined)
+                  }
+                />
+              </div>
+              <div className="field">
+                <div className="field-row">
+                  <span>Fade Out</span>
+                  <span className="tabular">{selectedClip.fadeOut.toFixed(2)}s</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={Math.min(5, selectedClip.duration)}
+                  step={0.05}
+                  value={selectedClip.fadeOut}
+                  onChange={(e) =>
+                    onSetAudio(selectedClip.id, undefined, undefined, Number(e.target.value))
+                  }
+                />
+              </div>
+            </div>
+
+            {/* GRADE (3-Wheel Color Grader right above the fold — Editroom signature!) */}
             {(selectedClip.kind === "video" || selectedClip.kind === "image") && (
               <>
+                <div className="section-title" style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                  <span>GRADE · 电影调色</span>
+                  <button
+                    className="pill"
+                    style={{ cursor: "pointer" }}
+                    onClick={() => onSetGrade(selectedClip.id, DEFAULT_GRADE)}
+                  >
+                    重置
+                  </button>
+                </div>
+
+                <div className="color-wheels-row">
+                  <ColorWheel
+                    label="Shadows"
+                    nx={grade.temperature / 50}
+                    ny={-grade.contrast / 50}
+                    onChange={(nx, ny) =>
+                      onSetGrade(selectedClip.id, {
+                        ...grade,
+                        enabled: true,
+                        temperature: Math.round(nx * 50),
+                        contrast: Math.round(-ny * 50),
+                      })
+                    }
+                    onReset={() =>
+                      onSetGrade(selectedClip.id, { ...grade, temperature: 0, contrast: 0 })
+                    }
+                  />
+                  <ColorWheel
+                    label="Midtones"
+                    nx={grade.temperature / 50}
+                    ny={grade.tint / 50}
+                    onChange={(nx, ny) =>
+                      onSetGrade(selectedClip.id, {
+                        ...grade,
+                        enabled: true,
+                        temperature: Math.round(nx * 50),
+                        tint: Math.round(ny * 50),
+                      })
+                    }
+                    onReset={() =>
+                      onSetGrade(selectedClip.id, { ...grade, temperature: 0, tint: 0 })
+                    }
+                  />
+                  <ColorWheel
+                    label="Highlights"
+                    nx={grade.saturation / 100}
+                    ny={-grade.exposure / 2}
+                    onChange={(nx, ny) =>
+                      onSetGrade(selectedClip.id, {
+                        ...grade,
+                        enabled: true,
+                        saturation: Math.round(nx * 100),
+                        exposure: Math.round(-ny * 20) / 10,
+                      })
+                    }
+                    onReset={() =>
+                      onSetGrade(selectedClip.id, { ...grade, saturation: 0, exposure: 0 })
+                    }
+                  />
+                </div>
+
+                {[
+                  { key: "exposure" as const, label: "Exposure", min: -2, max: 2, step: 0.05 },
+                  { key: "contrast" as const, label: "Contrast", min: -50, max: 50, step: 1 },
+                  { key: "saturation" as const, label: "Saturate", min: -100, max: 100, step: 1 },
+                  { key: "temperature" as const, label: "Temp", min: -50, max: 50, step: 1 },
+                  { key: "tint" as const, label: "Tint", min: -50, max: 50, step: 1 },
+                ].map((s) => (
+                  <div key={s.key} className="field" style={{ marginBottom: 6 }}>
+                    <div className="field-row">
+                      <span>{s.label}</span>
+                      <span className="tabular">
+                        {grade[s.key] > 0 && s.key === "exposure" ? "+" : ""}
+                        {grade[s.key].toFixed(s.step < 1 ? 2 : 0)}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={s.min}
+                      max={s.max}
+                      step={s.step}
+                      value={grade[s.key]}
+                      onChange={(e) =>
+                        onSetGrade(selectedClip.id, {
+                          ...grade,
+                          enabled: true,
+                          [s.key]: Number(e.target.value),
+                        })
+                      }
+                    />
+                  </div>
+                ))}
+
+                <div className="look-grid" style={{ marginTop: 8 }}>
+                  <button
+                    className={`look-chip ${!grade.look ? "active" : ""}`}
+                    onClick={() => onSetGrade(selectedClip.id, { ...grade, look: null, enabled: true })}
+                  >
+                    原色
+                  </button>
+                  {looks.map((lk) => (
+                    <button
+                      key={lk.name}
+                      className={`look-chip ${grade.look === lk.name ? "active" : ""}`}
+                      title={lk.description}
+                      onClick={() =>
+                        onSetGrade(selectedClip.id, { ...grade, look: lk.name, enabled: true })
+                      }
+                    >
+                      {lk.name}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Quick Motion & Transition */}
+                <div className="section-title" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <span>MOTION & TRANSITION</span>
+                  <button
+                    className="pill"
+                    style={{ cursor: "pointer" }}
+                    onClick={() => setTab("fx")}
+                  >
+                    全部 ({motions.length + transitions.length})
+                  </button>
+                </div>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, marginBottom: 8 }}>
+                  <div className="field" style={{ marginBottom: 0 }}>
+                    <div className="field-row"><span>运镜</span></div>
+                    <select
+                      value={clipMotion?.preset ?? "none"}
+                      onChange={(e) => {
+                        const p = e.target.value as MotionPreset;
+                        onSetMotion(
+                          selectedClip.id,
+                          p === "none"
+                            ? null
+                            : {
+                                preset: p,
+                                intensity: clipMotion?.intensity ?? 1.0,
+                                speed: clipMotion?.speed ?? 1.0,
+                              }
+                        );
+                      }}
+                    >
+                      <option value="none">无运镜</option>
+                      {motions.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="field" style={{ marginBottom: 0 }}>
+                    <div className="field-row"><span>入场转场</span></div>
+                    <select
+                      value={selectedClip.transitionIn?.kind ?? "none"}
+                      onChange={(e) => {
+                        const k = e.target.value;
+                        onSetTransition(
+                          selectedClip.id,
+                          k === "none"
+                            ? null
+                            : {
+                                kind: k as TransitionKind,
+                                duration: selectedClip.transitionIn?.duration ?? 0.55,
+                              }
+                        );
+                      }}
+                    >
+                      <option value="none">无转场</option>
+                      {transitions.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {/* VISUAL TRANSFORM + ZOOM MOVES + MASK */}
                 <div className="section-title" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                   <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-                    <ZoomIn size={11} /> 放大放小 · 画面位置 (PiP)
+                    <ZoomIn size={11} /> TRANSFORM · 缩放与画中画
                   </span>
                   <button
                     className="pill"
@@ -1350,12 +1637,12 @@ export const Inspector: React.FC<InspectorProps> = ({
                   style={{
                     background: "var(--bg-surface)",
                     border: "1px solid var(--border)",
-                    borderRadius: 8,
+                    borderRadius: 7,
                     padding: 8,
                     marginBottom: 10,
                   }}
                 >
-                  <div style={{ fontSize: 11, fontWeight: 600, color: "#fde68a", marginBottom: 6 }}>
+                  <div style={{ fontSize: 11, fontWeight: 600, color: "#e4e4e7", marginBottom: 6 }}>
                     平滑推拉放大关键帧 (Zoom Move)
                   </div>
                   <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, marginBottom: 6 }}>
@@ -1434,7 +1721,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                             justifyContent: "space-between",
                             alignItems: "center",
                             fontSize: 10.5,
-                            background: "#12141a",
+                            background: "#0d0d10",
                             padding: "4px 6px",
                             borderRadius: 4,
                           }}
@@ -1456,7 +1743,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                 </div>
 
                 {/* Mask Shape */}
-                <div className="section-title">遮罩形状 (Mask)</div>
+                <div className="section-title">MASK · 遮罩形状</div>
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 4, marginBottom: 8 }}>
                   {(
                     [
@@ -1492,7 +1779,7 @@ export const Inspector: React.FC<InspectorProps> = ({
             {/* Speed */}
             {(selectedClip.kind === "video" || selectedClip.kind === "audio") && (
               <>
-                <div className="section-title">变速 (Speed)</div>
+                <div className="section-title">SPEED · 变速</div>
                 <div style={{ display: "flex", gap: 4, marginBottom: 8 }}>
                   {[0.5, 1, 1.5, 2, 4].map((sp) => (
                     <button
@@ -1511,6 +1798,7 @@ export const Inspector: React.FC<InspectorProps> = ({
             {/* Audio Controls + Silence Removal + Auto-Ducking */}
             {selectedClip.kind === "audio" && (
               <>
+                <div className="section-title">AUDIO · 音量与混音</div>
                 <div className="field">
                   <div className="field-row">
                     <span>音量增益</span>
@@ -1595,175 +1883,6 @@ export const Inspector: React.FC<InspectorProps> = ({
                     )}
                   </div>
                 )}
-              </>
-            )}
-
-            {/* Fades */}
-            <div className="section-title">淡入 / 淡出</div>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-              <div className="field">
-                <div className="field-row">
-                  <span>淡入</span>
-                  <span className="tabular">{selectedClip.fadeIn.toFixed(2)}s</span>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={Math.min(5, selectedClip.duration)}
-                  step={0.05}
-                  value={selectedClip.fadeIn}
-                  onChange={(e) =>
-                    onSetAudio(selectedClip.id, undefined, Number(e.target.value), undefined)
-                  }
-                />
-              </div>
-              <div className="field">
-                <div className="field-row">
-                  <span>淡出</span>
-                  <span className="tabular">{selectedClip.fadeOut.toFixed(2)}s</span>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={Math.min(5, selectedClip.duration)}
-                  step={0.05}
-                  value={selectedClip.fadeOut}
-                  onChange={(e) =>
-                    onSetAudio(selectedClip.id, undefined, undefined, Number(e.target.value))
-                  }
-                />
-              </div>
-            </div>
-
-            {/* Transition & Motion Quick Picker */}
-            {(selectedClip.kind === "video" || selectedClip.kind === "image") && (
-              <>
-                <div className="section-title" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <span>运镜与转场特效</span>
-                  <button
-                    className="pill"
-                    style={{ cursor: "pointer" }}
-                    onClick={() => setTab("fx")}
-                  >
-                    打开全部 ({motions.length + transitions.length})
-                  </button>
-                </div>
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, marginBottom: 8 }}>
-                  <div className="field" style={{ marginBottom: 0 }}>
-                    <div className="field-row"><span>运镜预设</span></div>
-                    <select
-                      value={clipMotion?.preset ?? "none"}
-                      onChange={(e) => {
-                        const p = e.target.value as MotionPreset;
-                        onSetMotion(
-                          selectedClip.id,
-                          p === "none"
-                            ? null
-                            : {
-                                preset: p,
-                                intensity: clipMotion?.intensity ?? 1.0,
-                                speed: clipMotion?.speed ?? 1.0,
-                              }
-                        );
-                      }}
-                    >
-                      <option value="none">无运镜</option>
-                      {motions.map((m) => (
-                        <option key={m.id} value={m.id}>
-                          {m.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="field" style={{ marginBottom: 0 }}>
-                    <div className="field-row"><span>入场转场</span></div>
-                    <select
-                      value={selectedClip.transitionIn?.kind ?? "none"}
-                      onChange={(e) => {
-                        const k = e.target.value;
-                        onSetTransition(
-                          selectedClip.id,
-                          k === "none"
-                            ? null
-                            : {
-                                kind: k as TransitionKind,
-                                duration: selectedClip.transitionIn?.duration ?? 0.55,
-                              }
-                        );
-                      }}
-                    >
-                      <option value="none">无转场</option>
-                      {transitions.map((t) => (
-                        <option key={t.id} value={t.id}>
-                          {t.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-
-                {/* Color Grading */}
-                <div className="section-title" style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                  <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-                    <Sparkles size={11} /> 实时调色 (Color)
-                  </span>
-                  <button
-                    className="pill"
-                    style={{ cursor: "pointer" }}
-                    onClick={() => onSetGrade(selectedClip.id, DEFAULT_GRADE)}
-                  >
-                    重置
-                  </button>
-                </div>
-
-                <div className="look-grid">
-                  <button
-                    className={`look-chip ${!grade.look ? "active" : ""}`}
-                    onClick={() => onSetGrade(selectedClip.id, { ...grade, look: null, enabled: true })}
-                  >
-                    原色
-                  </button>
-                  {looks.map((lk) => (
-                    <button
-                      key={lk.name}
-                      className={`look-chip ${grade.look === lk.name ? "active" : ""}`}
-                      title={lk.description}
-                      onClick={() =>
-                        onSetGrade(selectedClip.id, { ...grade, look: lk.name, enabled: true })
-                      }
-                    >
-                      {lk.name}
-                    </button>
-                  ))}
-                </div>
-
-                {[
-                  { key: "exposure" as const, label: "曝光", min: -2, max: 2, step: 0.05 },
-                  { key: "contrast" as const, label: "对比度", min: -50, max: 50, step: 1 },
-                  { key: "saturation" as const, label: "饱和度", min: -100, max: 100, step: 1 },
-                  { key: "temperature" as const, label: "色温", min: -50, max: 50, step: 1 },
-                ].map((s) => (
-                  <div key={s.key} className="field">
-                    <div className="field-row">
-                      <span>{s.label}</span>
-                      <span className="tabular">{grade[s.key].toFixed(s.step < 1 ? 2 : 0)}</span>
-                    </div>
-                    <input
-                      type="range"
-                      min={s.min}
-                      max={s.max}
-                      step={s.step}
-                      value={grade[s.key]}
-                      onChange={(e) =>
-                        onSetGrade(selectedClip.id, {
-                          ...grade,
-                          enabled: true,
-                          [s.key]: Number(e.target.value),
-                        })
-                      }
-                    />
-                  </div>
-                ))}
               </>
             )}
 

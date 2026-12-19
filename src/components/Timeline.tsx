@@ -7,7 +7,6 @@ import {
   ZoomOut,
   Eye,
   EyeOff,
-  Volume2,
   VolumeX,
   Lock,
   Unlock,
@@ -34,6 +33,7 @@ export interface PendingAssetDrop {
 
 interface TimelineProps {
   project: Project;
+  mediaBaseUrl: string;
   playhead: number;
   duration: number;
   selectedClipId: string | null;
@@ -79,11 +79,12 @@ type DragState =
     };
 
 const ROW_HEIGHT = 54;
-const CAPTION_ROW_HEIGHT = 34;
-const RULER_HEIGHT = 26;
+const CAPTION_ROW_HEIGHT = 30;
+const RULER_HEIGHT = 24;
 
 export const Timeline: React.FC<TimelineProps> = ({
   project,
+  mediaBaseUrl,
   playhead,
   duration,
   selectedClipId,
@@ -400,62 +401,63 @@ export const Timeline: React.FC<TimelineProps> = ({
   };
 
   return (
-    <div className="timeline-dock" style={{ height: 324 }} onWheel={handleWheel}>
+    <div className="timeline-dock" style={{ height: 310 }} onWheel={handleWheel}>
       <div className="timeline-toolbar">
-        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-          <button className="btn" title="在播放头位置分割片段 (S)" onClick={onSplitAtPlayhead}>
-            <Scissors size={13} />
+        <div style={{ display: "flex", alignItems: "center", gap: 2 }}>
+          <button className="btn-ghost" title="在播放头位置分割片段 (S)" onClick={onSplitAtPlayhead}>
+            <Scissors size={12.5} />
             <span>分割</span>
           </button>
           <button
-            className="btn"
+            className="btn-ghost"
             title="删除选中片段 (Delete)"
             disabled={!selectedClip}
             onClick={() => onDeleteSelected(false)}
           >
-            <Trash2 size={13} />
+            <Trash2 size={12.5} />
             <span>删除</span>
           </button>
           <button
-            className="btn"
+            className="btn-ghost"
             title="波纹删除并自动补齐空隙 (Shift+Delete)"
             disabled={!selectedClip}
             onClick={() => onDeleteSelected(true)}
           >
-            <span>波纹删除</span>
+            <span>波纹</span>
           </button>
-          <div style={{ width: 1, height: 18, background: "var(--border)", margin: "0 2px" }} />
-          <button className="btn" title="添加带入场动效的文字标题" onClick={onAddTitle}>
-            <Type size={13} />
+          <div style={{ width: 1, height: 14, background: "var(--border)", margin: "0 4px" }} />
+          <button className="btn-ghost" title="添加带入场动效的文字标题" onClick={onAddTitle}>
+            <Type size={12.5} />
             <span>标题</span>
           </button>
-          <button className="btn" title="在播放头添加字幕" onClick={onAddCaptionAtPlayhead}>
-            <Captions size={13} />
+          <button className="btn-ghost" title="在播放头添加字幕" onClick={onAddCaptionAtPlayhead}>
+            <Captions size={12.5} />
             <span>+字幕</span>
           </button>
-          <button className="btn" title="导入本地 .srt 字幕文件" onClick={onImportSrt}>
-            <FileText size={13} />
+          <button className="btn-ghost" title="导入本地 .srt 字幕文件" onClick={onImportSrt}>
+            <FileText size={12.5} />
             <span>SRT</span>
           </button>
-          <div style={{ width: 1, height: 18, background: "var(--border)", margin: "0 2px" }} />
-          <button className="btn" onClick={() => onAddTrack("video")} title="新增视频轨">
-            <Plus size={12} /> V
+          <div style={{ width: 1, height: 14, background: "var(--border)", margin: "0 4px" }} />
+          <button className="btn-ghost" onClick={() => onAddTrack("video")} title="新增视频轨">
+            <Plus size={11} /> Video
           </button>
-          <button className="btn" onClick={() => onAddTrack("audio")} title="新增音频轨">
-            <Plus size={12} /> A
+          <button className="btn-ghost" onClick={() => onAddTrack("audio")} title="新增音频轨">
+            <Plus size={11} /> Audio
           </button>
         </div>
 
-        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <span style={{ fontSize: 11, color: "var(--text-muted)" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+          <span style={{ fontSize: 10.5, color: "var(--text-muted)", marginRight: 4 }}>
             Space 播放 · S 分割 · Del 删除 · Ctrl+滚轮 缩放
           </span>
           <button
             className="btn-icon"
+            style={{ width: 22, height: 22 }}
             onClick={() => setPps((p) => Math.max(12, p / 1.25))}
             title="缩小时间线"
           >
-            <ZoomOut size={14} />
+            <ZoomOut size={13} />
           </button>
           <input
             type="range"
@@ -463,14 +465,15 @@ export const Timeline: React.FC<TimelineProps> = ({
             max={220}
             value={pps}
             onChange={(e) => setPps(Number(e.target.value))}
-            style={{ width: 84 }}
+            style={{ width: 78 }}
           />
           <button
             className="btn-icon"
+            style={{ width: 22, height: 22 }}
             onClick={() => setPps((p) => Math.min(220, p * 1.25))}
             title="放大时间线"
           >
-            <ZoomIn size={14} />
+            <ZoomIn size={13} />
           </button>
         </div>
       </div>
@@ -478,62 +481,45 @@ export const Timeline: React.FC<TimelineProps> = ({
       <div ref={timelineBodyRef} className="timeline-body">
         <div className="track-headers">
           <div className="ruler-corner">
-            <span>轨道</span>
-            <span>{orderedTracks.length + 1}</span>
+            <span>TRACKS</span>
+            <span className="tabular">{orderedTracks.length + 1}</span>
           </div>
           <div ref={headersRef} style={{ flex: 1, overflow: "hidden" }}>
             {/* Dedicated CC Caption Track Header */}
             <div
               className="track-header-row"
-              style={{ height: CAPTION_ROW_HEIGHT, background: "#141720" }}
+              style={{ height: CAPTION_ROW_HEIGHT, background: "#0e0e12" }}
             >
               <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                <span
-                  style={{
-                    width: 6,
-                    height: 16,
-                    borderRadius: 3,
-                    background: "#06b6d4",
-                  }}
-                />
-                <span style={{ fontWeight: 700, fontSize: 11, color: "#67e8f9" }}>
-                  CC 字幕
+                <span style={{ fontWeight: 600, fontSize: 10.5, color: "#a1a1aa", letterSpacing: "0.04em" }}>
+                  CC
                 </span>
-                <span style={{ fontSize: 10, color: "var(--text-muted)" }}>
-                  ({project.captions.length})
+                <span className="tabular" style={{ fontSize: 9.5, color: "var(--text-muted)" }}>
+                  {project.captions.length}
                 </span>
               </div>
               <button
                 className={`btn-icon ${project.captionsHidden ? "active" : ""}`}
-                style={{ width: 22, height: 22 }}
+                style={{ width: 20, height: 20 }}
                 title={project.captionsHidden ? "显示字幕轨" : "隐藏字幕轨"}
                 onClick={onToggleCaptionsHidden}
               >
-                {project.captionsHidden ? <EyeOff size={12} /> : <Eye size={12} />}
+                {project.captionsHidden ? <EyeOff size={11} /> : <Eye size={11} />}
               </button>
             </div>
 
             {orderedTracks.map((tr) => (
               <div key={tr.id} className="track-header-row">
-                <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 5, minWidth: 0 }}>
                   <span
-                    style={{
-                      width: 6,
-                      height: 22,
-                      borderRadius: 3,
-                      background:
-                        tr.kind === "video" ? "var(--video-clip)" : "var(--audio-clip)",
-                      flexShrink: 0,
-                    }}
-                  />
-                  <span
+                    className="tabular"
                     style={{
                       fontWeight: 600,
-                      fontSize: 12,
+                      fontSize: 11,
                       color:
                         tr.hidden || tr.muted
                           ? "var(--text-muted)"
-                          : "var(--text-primary)",
+                          : "#d4d4d8",
                     }}
                   >
                     {tr.name}
@@ -541,41 +527,42 @@ export const Timeline: React.FC<TimelineProps> = ({
                   {tr.duckUnder && (
                     <span
                       title={`人声闪避: 低于 ${trackNameMap.get(tr.duckUnder) || ""} (${tr.duckDb}dB)`}
+                      className="tabular"
                       style={{
-                        fontSize: 9.5,
+                        fontSize: 9,
                         padding: "0 4px",
                         borderRadius: 3,
-                        background: "rgba(245,158,11,0.18)",
-                        color: "#fcd34d",
+                        background: "rgba(255,255,255,0.08)",
+                        color: "#e4e4e7",
                       }}
                     >
                       ↓{trackNameMap.get(tr.duckUnder) || "A1"}
                     </span>
                   )}
                 </div>
-                <div style={{ display: "flex", alignItems: "center", gap: 2 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 1 }}>
                   {tr.kind === "video" ? (
                     <button
                       className={`btn-icon ${tr.hidden ? "active" : ""}`}
-                      style={{ width: 22, height: 22 }}
+                      style={{ width: 21, height: 21 }}
                       title={tr.hidden ? "显示轨道" : "隐藏轨道"}
                       onClick={() => onUpdateTrack(tr.id, { hidden: !tr.hidden })}
                     >
-                      {tr.hidden ? <EyeOff size={12} /> : <Eye size={12} />}
+                      {tr.hidden ? <EyeOff size={11} /> : <Eye size={11} />}
                     </button>
                   ) : (
                     <>
                       <button
                         className={`btn-icon ${tr.muted ? "active" : ""}`}
-                        style={{ width: 22, height: 22 }}
+                        style={{ width: 21, height: 21, fontSize: 10, fontWeight: 600 }}
                         title="静音 (M)"
                         onClick={() => onUpdateTrack(tr.id, { muted: !tr.muted })}
                       >
-                        {tr.muted ? <VolumeX size={12} /> : <Volume2 size={12} />}
+                        {tr.muted ? <VolumeX size={11} /> : "M"}
                       </button>
                       <button
                         className={`btn-icon ${tr.solo ? "active" : ""}`}
-                        style={{ width: 22, height: 22, fontSize: 10, fontWeight: 700 }}
+                        style={{ width: 21, height: 21, fontSize: 10, fontWeight: 600 }}
                         title="独奏 (S)"
                         onClick={() => onUpdateTrack(tr.id, { solo: !tr.solo })}
                       >
@@ -585,11 +572,11 @@ export const Timeline: React.FC<TimelineProps> = ({
                   )}
                   <button
                     className={`btn-icon ${tr.locked ? "active" : ""}`}
-                    style={{ width: 22, height: 22 }}
+                    style={{ width: 21, height: 21 }}
                     title={tr.locked ? "解锁轨道" : "锁定轨道"}
                     onClick={() => onUpdateTrack(tr.id, { locked: !tr.locked })}
                   >
-                    {tr.locked ? <Lock size={11} /> : <Unlock size={11} />}
+                    {tr.locked ? <Lock size={10.5} /> : <Unlock size={10.5} />}
                   </button>
                 </div>
               </div>
@@ -615,7 +602,7 @@ export const Timeline: React.FC<TimelineProps> = ({
                 position: "sticky",
                 top: 0,
                 zIndex: 20,
-                background: "#13161d",
+                background: "#0d0d10",
                 borderBottom: "1px solid var(--border)",
                 cursor: "ew-resize",
               }}
@@ -704,19 +691,19 @@ export const Timeline: React.FC<TimelineProps> = ({
                       width: Math.max(18, (cap.end - cap.start) * pps),
                       top: 4,
                       bottom: 4,
-                      borderRadius: 5,
-                      background: isSel ? "#0e7490" : "#153644",
+                      borderRadius: 4,
+                      background: isSel ? "#2a2a34" : "#18181f",
                       border: isSel
-                        ? "1.5px solid #22d3ee"
-                        : "1px solid rgba(34, 211, 238, 0.35)",
-                      padding: "2px 6px",
-                      fontSize: 10.5,
-                      color: "#ecfeff",
+                        ? "1.5px solid #ffffff"
+                        : "1px solid rgba(255, 255, 255, 0.14)",
+                      padding: "1px 6px",
+                      fontSize: 10,
+                      color: "#e4e4e7",
                       whiteSpace: "nowrap",
                       overflow: "hidden",
                       textOverflow: "ellipsis",
                       cursor: "pointer",
-                      lineHeight: "20px",
+                      lineHeight: "18px",
                     }}
                   >
                     {cap.text}
@@ -752,16 +739,16 @@ export const Timeline: React.FC<TimelineProps> = ({
                   style={{
                     height: ROW_HEIGHT,
                     borderBottom: isDropTarget
-                      ? "1px solid rgba(245, 158, 11, 0.75)"
-                      : "1px solid #1c202a",
+                      ? "1px solid rgba(255, 255, 255, 0.55)"
+                      : "1px solid var(--border)",
                     position: "relative",
                     background: isDropTarget
-                      ? "rgba(245, 158, 11, 0.13)"
+                      ? "rgba(255, 255, 255, 0.06)"
                       : tr.locked
-                      ? "repeating-linear-gradient(-45deg, #101217, #101217 8px, #14171e 8px, #14171e 16px)"
+                      ? "repeating-linear-gradient(-45deg, #0b0b0e, #0b0b0e 8px, #101014 8px, #101014 16px)"
                       : tr.kind === "audio"
-                      ? "#0d1112"
-                      : "#0f1117",
+                      ? "#0a0a0d"
+                      : "#0c0c10",
                     transition: "background 80ms ease",
                   }}
                 >
@@ -774,11 +761,11 @@ export const Timeline: React.FC<TimelineProps> = ({
                         width: Math.max(40, assetDropPreview.duration * pps),
                         top: 4,
                         bottom: 4,
-                        borderRadius: 6,
-                        background: "rgba(245, 158, 11, 0.25)",
-                        border: "1.5px dashed #fbbf24",
-                        color: "#fef3c7",
-                        fontSize: 11,
+                        borderRadius: 5,
+                        background: "rgba(255, 255, 255, 0.14)",
+                        border: "1.5px dashed rgba(255, 255, 255, 0.8)",
+                        color: "#ffffff",
+                        fontSize: 10.5,
                         fontWeight: 600,
                         padding: "4px 8px",
                         display: "flex",
@@ -811,29 +798,46 @@ export const Timeline: React.FC<TimelineProps> = ({
                     }
 
                     const leftPx = displayStart * pps;
-                    const widthPx = Math.max(10, displayDur * pps);
+                    const widthPx = Math.max(12, displayDur * pps);
                     const isSelected = c.id === selectedClipId;
                     const isLinkedToSelected =
                       !isSelected &&
                       !!selectedClip?.linkId &&
                       selectedClip.linkId === c.linkId;
 
-                    const bg =
-                      c.kind === "audio"
-                        ? "var(--audio-clip-bg)"
-                        : c.kind === "text"
-                        ? "var(--text-clip-bg)"
-                        : "var(--video-clip-bg)";
-                    const accentBar =
-                      c.kind === "audio"
-                        ? "var(--audio-clip)"
-                        : c.kind === "text"
-                        ? "var(--text-clip)"
-                        : "var(--video-clip)";
-
                     const asset = c.assetId ? assetMap.get(c.assetId) : undefined;
                     const waveform = c.kind === "audio" ? asset?.waveform ?? [] : [];
                     const zooms = c.transform?.zoomMoves ?? [];
+                    const hasFilmstrip =
+                      (c.kind === "video" || c.kind === "image") && !!asset?.thumbPath;
+                    const thumbUrl = hasFilmstrip
+                      ? `${mediaBaseUrl}/thumb/${asset!.id}`
+                      : undefined;
+
+                    const bg =
+                      c.kind === "audio"
+                        ? "#141519"
+                        : c.kind === "text"
+                        ? "#1c1c23"
+                        : "#1a1c22";
+
+                    // Build continuous silver area waveform path (Editroom A1/A2 aesthetic!)
+                    const wavePolygon =
+                      waveform.length > 1
+                        ? `0,28 ${waveform
+                            .map((v, i) => {
+                              const x = (i / (waveform.length - 1)) * 100;
+                              const y = 28 - Math.max(1.2, v * 23);
+                              return `${x.toFixed(2)},${y.toFixed(2)}`;
+                            })
+                            .join(" ")} 100,28`
+                        : "";
+
+                    const fadeInPx = Math.min(widthPx * 0.48, (c.fadeIn || 0) * pps);
+                    const fadeOutPx = Math.min(widthPx * 0.48, (c.fadeOut || 0) * pps);
+                    const trWidthPx = c.transitionIn
+                      ? Math.max(14, Math.min(widthPx * 0.45, c.transitionIn.duration * pps))
+                      : 0;
 
                     return (
                       <div
@@ -850,50 +854,127 @@ export const Timeline: React.FC<TimelineProps> = ({
                           width: widthPx,
                           top: 4,
                           bottom: 4,
-                          borderRadius: 6,
-                          background: bg,
+                          borderRadius: 5,
+                          backgroundColor: bg,
+                          backgroundImage: thumbUrl ? `url("${thumbUrl}")` : undefined,
+                          backgroundRepeat: thumbUrl ? "repeat-x" : undefined,
+                          backgroundSize: thumbUrl ? "auto 100%" : undefined,
                           border: isSelected
-                            ? "1.5px solid #fbbf24"
+                            ? "1.5px solid #ffffff"
                             : isLinkedToSelected
-                            ? "1px dashed #fbbf24"
-                            : "1px solid rgba(255,255,255,0.12)",
+                            ? "1px dashed rgba(255,255,255,0.55)"
+                            : "1px solid rgba(255,255,255,0.14)",
                           boxShadow: isSelected
-                            ? "0 0 0 1px rgba(245,158,11,0.35)"
-                            : undefined,
+                            ? "0 0 0 1px rgba(255,255,255,0.22), 0 4px 14px rgba(0,0,0,0.5)"
+                            : "0 2px 6px rgba(0,0,0,0.35)",
                           overflow: "hidden",
                           cursor: "grab",
                         }}
                       >
-                        <div style={{ height: 3, background: accentBar, width: "100%" }} />
+                        {/* Dark top readability scrim over filmstrip thumbnails */}
+                        {hasFilmstrip && (
+                          <div
+                            style={{
+                              position: "absolute",
+                              inset: 0,
+                              background:
+                                "linear-gradient(180deg, rgba(0,0,0,0.72) 0%, rgba(0,0,0,0.12) 48%, rgba(0,0,0,0.28) 100%)",
+                              pointerEvents: "none",
+                            }}
+                          />
+                        )}
 
-                        {waveform.length > 0 && (
+                        {/* Editroom-style hatched transition zone on left cut edge */}
+                        {trWidthPx > 0 && (
+                          <div
+                            title={`转场: ${c.transitionIn!.kind} (${c.transitionIn!.duration.toFixed(2)}s)`}
+                            style={{
+                              position: "absolute",
+                              left: 0,
+                              top: 0,
+                              bottom: 0,
+                              width: trWidthPx,
+                              background:
+                                "repeating-linear-gradient(-45deg, rgba(255,255,255,0.24), rgba(255,255,255,0.24) 3px, rgba(0,0,0,0.55) 3px, rgba(0,0,0,0.55) 6px)",
+                              borderRight: "1px solid rgba(255,255,255,0.35)",
+                              pointerEvents: "none",
+                              zIndex: 2,
+                            }}
+                          />
+                        )}
+
+                        {/* Silver area waveform for Audio clips */}
+                        {wavePolygon && (
                           <svg
-                            viewBox={`0 0 ${waveform.length} 28`}
+                            viewBox="0 0 100 28"
                             preserveAspectRatio="none"
                             style={{
                               position: "absolute",
                               left: 0,
                               right: 0,
-                              bottom: 2,
-                              height: 26,
+                              bottom: 0,
+                              height: 28,
                               width: "100%",
-                              opacity: 0.55,
                               pointerEvents: "none",
                             }}
                           >
-                            {waveform.map((v, idx) => {
-                              const h = Math.max(1.5, v * 26);
-                              return (
-                                <rect
-                                  key={idx}
-                                  x={idx}
-                                  y={28 - h}
-                                  width={0.75}
-                                  height={h}
-                                  fill="#34d399"
+                            <polygon
+                              points={wavePolygon}
+                              fill="rgba(212, 212, 216, 0.42)"
+                              stroke="rgba(244, 244, 245, 0.55)"
+                              strokeWidth="0.35"
+                            />
+                          </svg>
+                        )}
+
+                        {/* Diagonal white Fade-In / Fade-Out curves (like Editroom!) */}
+                        {(fadeInPx > 2 || fadeOutPx > 2) && (
+                          <svg
+                            width={widthPx}
+                            height={46}
+                            viewBox={`0 0 ${widthPx} 46`}
+                            preserveAspectRatio="none"
+                            style={{
+                              position: "absolute",
+                              inset: 0,
+                              width: "100%",
+                              height: "100%",
+                              pointerEvents: "none",
+                              zIndex: 3,
+                            }}
+                          >
+                            {fadeInPx > 2 && (
+                              <>
+                                <polygon
+                                  points={`0,0 ${fadeInPx},0 0,46`}
+                                  fill="rgba(0,0,0,0.38)"
                                 />
-                              );
-                            })}
+                                <line
+                                  x1="0"
+                                  y1="46"
+                                  x2={fadeInPx}
+                                  y2="0"
+                                  stroke="rgba(255,255,255,0.8)"
+                                  strokeWidth="1.2"
+                                />
+                              </>
+                            )}
+                            {fadeOutPx > 2 && (
+                              <>
+                                <polygon
+                                  points={`${widthPx - fadeOutPx},0 ${widthPx},0 ${widthPx},46`}
+                                  fill="rgba(0,0,0,0.38)"
+                                />
+                                <line
+                                  x1={widthPx - fadeOutPx}
+                                  y1="0"
+                                  x2={widthPx}
+                                  y2="46"
+                                  stroke="rgba(255,255,255,0.8)"
+                                  strokeWidth="1.2"
+                                />
+                              </>
+                            )}
                           </svg>
                         )}
 
@@ -909,14 +990,15 @@ export const Timeline: React.FC<TimelineProps> = ({
                               bottom: 3,
                               height: 11,
                               borderRadius: 3,
-                              background: "rgba(245, 158, 11, 0.72)",
-                              color: "#111317",
+                              background: "rgba(244, 244, 245, 0.85)",
+                              color: "#09090b",
                               fontSize: 8.5,
                               fontWeight: 700,
                               lineHeight: "11px",
                               paddingLeft: 3,
                               overflow: "hidden",
                               pointerEvents: "none",
+                              zIndex: 4,
                             }}
                           >
                             {z.scale.toFixed(1)}x
@@ -926,30 +1008,41 @@ export const Timeline: React.FC<TimelineProps> = ({
                         <div
                           style={{
                             position: "relative",
-                            zIndex: 2,
-                            padding: "2px 8px",
+                            zIndex: 4,
+                            padding: "3px 7px",
                             display: "flex",
                             alignItems: "center",
                             justifyContent: "space-between",
                             gap: 4,
-                            fontSize: 11,
+                            fontSize: 10.5,
                             fontWeight: 500,
+                            color: "#f4f4f5",
+                            textShadow: "0 1px 3px rgba(0,0,0,0.9)",
                             whiteSpace: "nowrap",
                             overflow: "hidden",
                           }}
                         >
                           <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>
-                            {c.name}
+                            {c.kind === "text" ? `Text: ${c.name}` : c.name}
+                            {c.kind === "audio" && Math.abs(c.gainDb) > 0.05 && (
+                              <span
+                                className="tabular"
+                                style={{ marginLeft: 5, opacity: 0.65, fontSize: 9.5 }}
+                              >
+                                {c.gainDb > 0 ? `+${c.gainDb.toFixed(1)}` : c.gainDb.toFixed(1)} dB
+                              </span>
+                            )}
                           </span>
                           <span style={{ display: "flex", alignItems: "center", gap: 3, flexShrink: 0 }}>
                             {c.speed !== 1 && (
                               <span
+                                className="tabular"
                                 style={{
-                                  fontSize: 9.5,
-                                  background: "rgba(0,0,0,0.45)",
+                                  fontSize: 9,
+                                  background: "rgba(0,0,0,0.65)",
                                   padding: "0 4px",
                                   borderRadius: 3,
-                                  color: "#fde68a",
+                                  color: "#f4f4f5",
                                 }}
                               >
                                 {c.speed.toFixed(1)}x
@@ -958,11 +1051,11 @@ export const Timeline: React.FC<TimelineProps> = ({
                             {c.mask?.enabled && (
                               <span
                                 style={{
-                                  fontSize: 9,
-                                  background: "rgba(56,189,248,0.3)",
+                                  fontSize: 8.5,
+                                  background: "rgba(0,0,0,0.65)",
                                   padding: "0 3px",
                                   borderRadius: 2,
-                                  color: "#7dd3fc",
+                                  color: "#d4d4d8",
                                 }}
                               >
                                 PiP
@@ -972,31 +1065,17 @@ export const Timeline: React.FC<TimelineProps> = ({
                               <span
                                 title={`运镜: ${c.motion.preset} (${c.motion.intensity.toFixed(1)}x)`}
                                 style={{
-                                  fontSize: 9,
-                                  background: "rgba(167,139,250,0.3)",
+                                  fontSize: 8.5,
+                                  background: "rgba(0,0,0,0.65)",
                                   padding: "0 3px",
                                   borderRadius: 2,
-                                  color: "#ddd6fe",
+                                  color: "#e4e4e7",
                                 }}
                               >
                                 运镜
                               </span>
                             )}
-                            {c.grade?.enabled && <Sparkles size={10} color="#fbbf24" />}
-                            {c.transitionIn && (
-                              <span
-                                title={`转场: ${c.transitionIn.kind} (${c.transitionIn.duration.toFixed(2)}s)`}
-                                style={{
-                                  fontSize: 9,
-                                  background: "rgba(245,158,11,0.3)",
-                                  padding: "0 3px",
-                                  borderRadius: 2,
-                                  color: "#fde68a",
-                                }}
-                              >
-                                T
-                              </span>
-                            )}
+                            {c.grade?.enabled && <Sparkles size={9.5} color="#f4f4f5" />}
                           </span>
                         </div>
 
@@ -1009,7 +1088,7 @@ export const Timeline: React.FC<TimelineProps> = ({
                             bottom: 0,
                             width: 7,
                             cursor: "ew-resize",
-                            zIndex: 5,
+                            zIndex: 6,
                           }}
                         />
                         <div
@@ -1021,7 +1100,7 @@ export const Timeline: React.FC<TimelineProps> = ({
                             bottom: 0,
                             width: 7,
                             cursor: "ew-resize",
-                            zIndex: 5,
+                            zIndex: 6,
                           }}
                         />
                       </div>
@@ -1039,13 +1118,14 @@ export const Timeline: React.FC<TimelineProps> = ({
                   bottom: 0,
                   left: snapTime * pps,
                   width: 1,
-                  background: "rgba(251, 191, 36, 0.7)",
+                  background: "rgba(255, 255, 255, 0.55)",
                   pointerEvents: "none",
                   zIndex: 25,
                 }}
               />
             )}
 
+            {/* Crisp White Studio Playhead */}
             <div
               style={{
                 position: "absolute",
@@ -1053,7 +1133,7 @@ export const Timeline: React.FC<TimelineProps> = ({
                 bottom: 0,
                 left: playhead * pps,
                 width: 1.5,
-                background: "var(--accent)",
+                background: "#f4f4f5",
                 pointerEvents: "none",
                 zIndex: 30,
               }}
@@ -1062,10 +1142,10 @@ export const Timeline: React.FC<TimelineProps> = ({
                 style={{
                   position: "absolute",
                   top: 0,
-                  left: -5.5,
-                  width: 12,
-                  height: 14,
-                  background: "var(--accent)",
+                  left: -4.5,
+                  width: 10,
+                  height: 11,
+                  background: "#f4f4f5",
                   clipPath: "polygon(0 0, 100% 0, 100% 55%, 50% 100%, 0 55%)",
                 }}
               />

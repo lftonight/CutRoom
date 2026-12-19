@@ -361,10 +361,11 @@ export const DEFAULT_MASK: ClipMask = {
 
 export function formatTimecode(seconds: number, fps = 30): string {
   const s = Math.max(0, Number.isFinite(seconds) ? seconds : 0);
-  const mins = Math.floor(s / 60);
+  const hrs = Math.floor(s / 3600);
+  const mins = Math.floor((s % 3600) / 60);
   const secs = Math.floor(s % 60);
   const frames = Math.floor((s - Math.floor(s)) * fps);
-  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}.${String(frames).padStart(2, "0")}`;
+  return `${String(hrs).padStart(2, "0")}:${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}:${String(frames).padStart(2, "0")}`;
 }
 
 export function formatDurationShort(seconds: number): string {

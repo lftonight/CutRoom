@@ -4,9 +4,6 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import {
-  Bot,
-  Cpu,
-  Download,
   FilePlus,
   Film,
   FolderOpen,
@@ -15,6 +12,8 @@ import {
   Plus,
   Redo2,
   Save,
+  Search,
+  Sparkles,
   Undo2,
   Upload,
 } from "lucide-react";
@@ -51,6 +50,8 @@ export default function App() {
   const [activeExportJobId, setActiveExportJobId] = useState<string | null>(null);
   const [exportProgressMap, setExportProgressMap] = useState<Record<string, number>>({});
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [mediaSearch, setMediaSearch] = useState<string>("");
+  const [inspectorTab, setInspectorTab] = useState<"inspector" | "fx" | "voice" | "mcp">("inspector");
   const [draggingAsset, setDraggingAsset] = useState<{
     asset: MediaAsset;
     x: number;
@@ -487,6 +488,13 @@ export default function App() {
     [snap, selectedCaptionId]
   );
 
+  const filteredAssets = useMemo(() => {
+    if (!snap) return [];
+    const q = mediaSearch.trim().toLowerCase();
+    if (!q) return snap.project.assets;
+    return snap.project.assets.filter((a) => a.name.toLowerCase().includes(q));
+  }, [snap, mediaSearch]);
+
   const activeExportJob = useMemo(() => {
     if (!snap || !activeExportJobId) return null;
     const found = snap.exportJobs.find((j) => j.id === activeExportJobId);
@@ -526,59 +534,76 @@ export default function App() {
             <span>CutRoom</span>
           </div>
 
+          <div style={{ width: 1, height: 14, background: "var(--border)", margin: "0 4px" }} />
+
           <button
             className="btn-icon"
             title="新建工程"
             onClick={() => invoke<Snapshot>("new_project_cmd").then(applySnap)}
           >
-            <FilePlus size={15} />
+            <FilePlus size={14} />
           </button>
           <button className="btn-icon" title="打开工程 (.cutroom)" onClick={handleOpenProject}>
-            <FolderOpen size={15} />
+            <FolderOpen size={14} />
           </button>
           <button className="btn-icon" title="保存工程 (Ctrl+S)" onClick={handleSaveProject}>
-            <Save size={15} />
+            <Save size={14} />
           </button>
 
-          <div style={{ width: 1, height: 18, background: "var(--border)", margin: "0 4px" }} />
+          <div style={{ width: 1, height: 14, background: "var(--border)", margin: "0 4px" }} />
 
           <button className="btn-icon" title="撤销 (Ctrl+Z)" disabled={!snap.canUndo} onClick={handleUndo}>
-            <Undo2 size={15} />
+            <Undo2 size={14} />
           </button>
           <button className="btn-icon" title="重做 (Ctrl+Y)" disabled={!snap.canRedo} onClick={handleRedo}>
-            <Redo2 size={15} />
+            <Redo2 size={14} />
           </button>
-
-          <span style={{ marginLeft: 8, color: "var(--text-primary)", fontWeight: 500 }}>
-            {snap.project.name}
-          </span>
-          <span className="pill tabular">
-            {snap.project.width}×{snap.project.height} · {Math.round(snap.project.fps)}fps
-          </span>
         </div>
 
-        <div className="topbar-group">
+        <div className="topbar-center">
+          <span style={{ color: "var(--text-primary)", fontWeight: 500 }}>
+            {snap.project.name}
+          </span>
+          <span className="tabular" style={{ fontSize: 10.5, color: "var(--text-muted)" }}>
+            {snap.project.width}×{snap.project.height} · {Math.round(snap.project.fps)}fps
+          </span>
           {statusMsg && <span className="pill accent">{statusMsg}</span>}
+        </div>
+
+        <div className="topbar-right">
           <span
-            className={`pill ${snap.runtime.nvencH264 ? "ok" : ""}`}
+            className="pill ok"
             title={snap.runtime.ffmpegPath || "未检测到 FFmpeg"}
           >
-            <Cpu size={12} />
-            {snap.runtime.nvencH264 ? "NVENC GPU 就绪" : "CPU 编码"}
-          </span>
-          <span className="pill ok" title={`MCP 服务地址: ${snap.runtime.mcpEndpoint}`}>
-            <Bot size={12} />
-            MCP :{snap.runtime.serverPort} (42)
+            <span
+              style={{
+                width: 6,
+                height: 6,
+                borderRadius: 999,
+                background: snap.runtime.nvencH264 ? "#34d399" : "#71717a",
+              }}
+            />
+            {snap.runtime.nvencH264 ? "NVENC" : "CPU"}
           </span>
           <button
-            className="btn btn-primary"
+            className="btn-magic"
+            title={`AI Agent MCP 协同服务 (${snap.runtime.mcpEndpoint} · 42个工具)`}
+            onClick={() => setInspectorTab((t) => (t === "mcp" ? "inspector" : "mcp"))}
+          >
+            <Sparkles size={11} />
+            <span>Magic MCP</span>
+            <span className="tabular" style={{ opacity: 0.6, fontSize: 10 }}>
+              42
+            </span>
+          </button>
+          <button
+            className="btn-export"
             onClick={() => {
               setActiveExportJobId(null);
               setExportOpen(true);
             }}
           >
-            <Download size={13} />
-            <span>导出视频</span>
+            <span>Export</span>
           </button>
         </div>
       </header>
@@ -586,47 +611,60 @@ export default function App() {
       <div className="workspace-upper">
         <aside className="panel-library">
           <div className="panel-header">
-            <span>素材库 ({snap.project.assets.length})</span>
-            <button
-              className="btn"
-              style={{ padding: "2px 8px", fontSize: 11 }}
-              onClick={handleImportMedia}
-            >
-              <Upload size={11} /> 导入
-            </button>
+            <span>MEDIA ({snap.project.assets.length})</span>
+            <div style={{ display: "flex", alignItems: "center", gap: 2 }}>
+              <button
+                className="btn-icon"
+                style={{ width: 24, height: 24 }}
+                title="导入视频 / 音频 / 图片"
+                onClick={handleImportMedia}
+              >
+                <Upload size={13} />
+              </button>
+            </div>
           </div>
           <div className="panel-body">
+            {snap.project.assets.length > 0 && (
+              <div className="media-search">
+                <Search size={12} />
+                <input
+                  type="text"
+                  placeholder="搜索素材..."
+                  value={mediaSearch}
+                  onChange={(e) => setMediaSearch(e.target.value)}
+                />
+              </div>
+            )}
+
             {snap.project.assets.length === 0 ? (
               <div
                 onClick={handleImportMedia}
                 style={{
                   border: "1px dashed var(--border-strong)",
-                  borderRadius: 10,
-                  padding: "28px 14px",
+                  borderRadius: 8,
+                  padding: "32px 14px",
                   textAlign: "center",
                   color: "var(--text-secondary)",
                   cursor: "pointer",
-                  marginTop: 8,
+                  marginTop: 6,
                 }}
               >
-                <Upload size={22} style={{ marginBottom: 8, opacity: 0.7 }} />
-                <div style={{ fontWeight: 500, marginBottom: 4 }}>点击导入本地素材</div>
-                <div style={{ fontSize: 11, color: "var(--text-muted)" }}>
-                  支持 MP4 / MOV / MKV / WebM / MP3 / WAV / PNG / JPG
+                <Upload size={20} style={{ marginBottom: 8, opacity: 0.55 }} />
+                <div style={{ fontWeight: 500, fontSize: 12, marginBottom: 4 }}>导入或直接拖入本地素材</div>
+                <div style={{ fontSize: 10.5, color: "var(--text-muted)", lineHeight: 1.5 }}>
+                  MP4 · MOV · MKV · MP3 · WAV · PNG · JPG
                 </div>
               </div>
             ) : (
               <div className="media-grid">
-                {snap.project.assets.map((asset) => (
+                {filteredAssets.map((asset) => (
                   <div
                     key={asset.id}
                     className="media-card"
                     onMouseDown={(e) => startAssetDrag(e, asset)}
                     onDoubleClick={() => handleAddClip(asset.id)}
                     style={{
-                      cursor: "grab",
-                      userSelect: "none",
-                      opacity: draggingAsset?.asset.id === asset.id ? 0.55 : 1,
+                      opacity: draggingAsset?.asset.id === asset.id ? 0.45 : 1,
                     }}
                     title={`${asset.name}\n按住左键拖拽到下方轨道，或双击 / 点右上角 + 添加`}
                   >
@@ -638,45 +676,28 @@ export default function App() {
                           alt={asset.name}
                         />
                       ) : asset.kind === "audio" ? (
-                        <Music size={24} color="var(--audio-clip)" />
+                        <Music size={20} color="#a1a1aa" />
                       ) : asset.kind === "image" ? (
-                        <ImageIcon size={24} color="#818cf8" />
+                        <ImageIcon size={20} color="#a1a1aa" />
                       ) : (
-                        <Film size={24} color="var(--video-clip)" />
+                        <Film size={20} color="#a1a1aa" />
                       )}
                       <span className="media-dur tabular">
                         {formatDurationShort(asset.duration)}
                       </span>
                       <button
+                        className="media-add-btn"
                         onClick={(e) => {
                           e.stopPropagation();
                           handleAddClip(asset.id);
                         }}
                         title="追加到时间线"
-                        style={{
-                          position: "absolute",
-                          top: 4,
-                          right: 4,
-                          width: 20,
-                          height: 20,
-                          borderRadius: 4,
-                          background: "rgba(0,0,0,0.72)",
-                          color: "#fff",
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "center",
-                        }}
                       >
-                        <Plus size={12} />
+                        <Plus size={11} />
                       </button>
                     </div>
                     <div className="media-meta">
                       <div className="media-name">{asset.name}</div>
-                      <div className="media-sub tabular">
-                        {asset.kind === "audio"
-                          ? `${asset.codec} · ${Math.round(asset.audioSampleRate / 1000)}kHz`
-                          : `${asset.width}×${asset.height} · ${Math.round(asset.fps)}p`}
-                      </div>
                     </div>
                   </div>
                 ))}
@@ -730,6 +751,8 @@ export default function App() {
           sfxCatalog={snap.sfxCatalog}
           transitions={snap.transitions}
           motions={snap.motions}
+          activeTab={inspectorTab}
+          onTabChange={setInspectorTab}
           playhead={playhead}
           selectedClip={selectedClip}
           selectedCaption={selectedCaption}
@@ -878,6 +901,7 @@ export default function App() {
 
       <Timeline
         project={snap.project}
+        mediaBaseUrl={snap.runtime.mediaBaseUrl}
         playhead={playhead}
         duration={snap.duration}
         selectedClipId={selectedClipId}
@@ -967,12 +991,12 @@ export default function App() {
             top: draggingAsset.y + 14,
             zIndex: 9999,
             pointerEvents: "none",
-            width: 170,
-            background: "rgba(22, 25, 34, 0.94)",
-            border: "1.5px solid #fbbf24",
-            borderRadius: 8,
+            width: 176,
+            background: "rgba(18, 18, 22, 0.96)",
+            border: "1px solid rgba(255, 255, 255, 0.35)",
+            borderRadius: 7,
             padding: 6,
-            boxShadow: "0 12px 30px rgba(0,0,0,0.65)",
+            boxShadow: "0 16px 38px rgba(0,0,0,0.75)",
             display: "flex",
             alignItems: "center",
             gap: 8,
@@ -982,12 +1006,12 @@ export default function App() {
             <img
               src={`${snap.runtime.mediaBaseUrl}/thumb/${draggingAsset.asset.id}`}
               alt=""
-              style={{ width: 42, height: 28, objectFit: "cover", borderRadius: 4, flexShrink: 0 }}
+              style={{ width: 44, height: 28, objectFit: "cover", borderRadius: 4, flexShrink: 0 }}
             />
           ) : draggingAsset.asset.kind === "audio" ? (
-            <Music size={18} color="var(--audio-clip)" />
+            <Music size={18} color="#a1a1aa" />
           ) : (
-            <Film size={18} color="var(--video-clip)" />
+            <Film size={18} color="#a1a1aa" />
           )}
           <div style={{ minWidth: 0, flex: 1 }}>
             <div
@@ -1002,7 +1026,7 @@ export default function App() {
             >
               {draggingAsset.asset.name}
             </div>
-            <div className="tabular" style={{ fontSize: 10, color: "#fde68a" }}>
+            <div className="tabular" style={{ fontSize: 10, color: "#a1a1aa" }}>
               {formatDurationShort(draggingAsset.asset.duration)} · 拖至轨道松开
             </div>
           </div>
@@ -1018,18 +1042,19 @@ export default function App() {
             zIndex: 9998,
             pointerEvents: "none",
             borderRadius: 12,
-            border: "2px dashed #fbbf24",
-            background: "rgba(14, 15, 18, 0.72)",
+            border: "1.5px dashed rgba(255, 255, 255, 0.55)",
+            background: "rgba(9, 9, 11, 0.78)",
+            backdropFilter: "blur(6px)",
             display: "flex",
             flexDirection: "column",
             alignItems: "center",
             justifyContent: "center",
             gap: 10,
-            color: "#fef3c7",
+            color: "#f4f4f5",
           }}
         >
-          <Upload size={38} color="#fbbf24" />
-          <div style={{ fontSize: 16, fontWeight: 700 }}>松开鼠标即可导入视频 / 音频 / 图片 / SRT 字幕</div>
+          <Upload size={34} color="#f4f4f5" />
+          <div style={{ fontSize: 15, fontWeight: 600 }}>松开鼠标即可导入视频 / 音频 / 图片 / SRT 字幕</div>
         </div>
       )}
 

@@ -788,36 +788,44 @@ export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
       <div className="transport-bar">
         <div
           className="tabular"
-          style={{ fontSize: 13, color: "var(--accent)", minWidth: 160 }}
+          style={{
+            fontSize: 14,
+            fontWeight: 500,
+            color: "#f4f4f5",
+            letterSpacing: "0.04em",
+          }}
         >
           {formatTimecode(playhead, project.fps)}
-          <span style={{ color: "var(--text-muted)", marginLeft: 8 }}>
+          <span style={{ color: "#52525b", marginLeft: 8, fontSize: 11.5 }}>
             / {formatTimecode(duration, project.fps)}
           </span>
         </div>
 
-        <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <button
             className="btn-icon"
             title="跳至开头 (Home)"
             onClick={() => onSeek(0)}
           >
-            <SkipBack size={15} />
+            <SkipBack size={14} />
           </button>
           <button
             className="btn-icon"
             title="上一帧 (←)"
             onClick={() => onSeek(Math.max(0, playhead - frameStep))}
           >
-            <ChevronLeft size={16} />
+            <ChevronLeft size={15} />
           </button>
           <button
-            className="btn btn-primary"
-            style={{ padding: "5px 14px", borderRadius: 20 }}
+            className="btn-play-circle"
             title="播放 / 暂停 (Space)"
             onClick={onTogglePlay}
           >
-            {isPlaying ? <Pause size={14} /> : <Play size={14} />}
+            {isPlaying ? (
+              <Pause size={14} fill="#09090b" />
+            ) : (
+              <Play size={14} fill="#09090b" style={{ marginLeft: 1.5 }} />
+            )}
           </button>
           <button
             className="btn-icon"
@@ -831,14 +839,14 @@ export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
               )
             }
           >
-            <ChevronRight size={16} />
+            <ChevronRight size={15} />
           </button>
           <button
             className="btn-icon"
             title="跳至末尾 (End)"
             onClick={() => onSeek(duration)}
           >
-            <SkipForward size={15} />
+            <SkipForward size={14} />
           </button>
         </div>
 
@@ -847,12 +855,11 @@ export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
             display: "flex",
             alignItems: "center",
             gap: 4,
-            minWidth: 160,
             justifyContent: "flex-end",
           }}
         >
           <button
-            className="btn"
+            className="btn-ghost tabular"
             style={{ padding: "3px 7px", fontSize: 11 }}
             title="标记入点 (I)"
             onClick={onSetInPoint}
@@ -860,7 +867,7 @@ export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
             I
           </button>
           <button
-            className="btn"
+            className="btn-ghost tabular"
             style={{ padding: "3px 7px", fontSize: 11 }}
             title="标记出点 (O)"
             onClick={onSetOutPoint}
@@ -874,6 +881,12 @@ export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
           >
             <Flag size={13} />
           </button>
+          <span
+            className="pill"
+            style={{ fontSize: 10, padding: "2px 7px", marginLeft: 4 }}
+          >
+            Fit
+          </span>
         </div>
       </div>
     </div>
