@@ -16,7 +16,21 @@ import {
   Captions,
   FileText,
 } from "lucide-react";
-import { CaptionItem, Clip, Project, Track, TrackKind } from "../types";
+import {
+  CaptionItem,
+  Clip,
+  MediaAsset,
+  Project,
+  Track,
+  TrackKind,
+  formatTimecode,
+} from "../types";
+
+export interface PendingAssetDrop {
+  trackId: string;
+  trackName: string;
+  start: number;
+}
 
 interface TimelineProps {
   project: Project;
@@ -24,6 +38,8 @@ interface TimelineProps {
   duration: number;
   selectedClipId: string | null;
   selectedCaptionId: string | null;
+  draggingAsset: { asset: MediaAsset; x: number; y: number } | null;
+  pendingDropRef: React.MutableRefObject<PendingAssetDrop | null>;
   onSelectClip: (clipId: string | null) => void;
   onSelectCaption: (captionId: string | null) => void;
   onSeek: (time: number) => void;
@@ -72,6 +88,8 @@ export const Timeline: React.FC<TimelineProps> = ({
   duration,
   selectedClipId,
   selectedCaptionId,
+  draggingAsset,
+  pendingDropRef,
   onSelectClip,
   onSelectCaption,
   onSeek,
@@ -90,6 +108,7 @@ export const Timeline: React.FC<TimelineProps> = ({
   const [pps, setPps] = useState<number>(64);
   const [drag, setDrag] = useState<DragState | null>(null);
   const [snapTime, setSnapTime] = useState<number | null>(null);
+  const timelineBodyRef = useRef<HTMLDivElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const headersRef = useRef<HTMLDivElement | null>(null);
 
@@ -155,6 +174,93 @@ export const Timeline: React.FC<TimelineProps> = ({
     const x = clientX - rect.left + el.scrollLeft;
     return Math.max(0, x / pps);
   };
+
+  // Compute live pointer drop preview when dragging an asset from the Media Library
+  const assetDropPreview = useMemo(() => {
+    if (!draggingAsset) {
+      pendingDropRef.current = null;
+      return null;
+    }
+    const bodyEl = timelineBodyRef.current;
+    const scrollEl = scrollRef.current;
+    if (!bodyEl || !scrollEl) {
+      pendingDropRef.current = null;
+      return null;
+    }
+    const bodyRect = bodyEl.getBoundingClientRect();
+    const scrollRect = scrollEl.getBoundingClientRect();
+
+    // Generous hit area covering the whole timeline body + 18px above ruler
+    if (
+      draggingAsset.x < bodyRect.left ||
+      draggingAsset.x > bodyRect.right ||
+      draggingAsset.y < bodyRect.top - 18 ||
+      draggingAsset.y > bodyRect.bottom + 8
+    ) {
+      pendingDropRef.current = null;
+      return null;
+    }
+
+    const rawTime = Math.max(
+      0,
+      (draggingAsset.x - scrollRect.left + scrollEl.scrollLeft) / pps
+    );
+    const thresholdSec = 10 / pps;
+    let snapped = rawTime;
+    let bestDist = thresholdSec;
+    for (const pt of snapPoints) {
+      const d = Math.abs(rawTime - pt);
+      if (d < bestDist) {
+        bestDist = d;
+        snapped = pt;
+      }
+    }
+
+    const desiredKind: TrackKind =
+      draggingAsset.asset.kind === "audio" ? "audio" : "video";
+    const relY =
+      draggingAsset.y -
+      scrollRect.top +
+      scrollEl.scrollTop -
+      RULER_HEIGHT -
+      CAPTION_ROW_HEIGHT;
+    const rowIdx = Math.floor(relY / ROW_HEIGHT);
+    const hoveredTrack =
+      rowIdx >= 0 && rowIdx < orderedTracks.length
+        ? orderedTracks[rowIdx]
+        : undefined;
+
+    const targetTrack =
+      hoveredTrack &&
+      hoveredTrack.kind === desiredKind &&
+      !hoveredTrack.locked
+        ? hoveredTrack
+        : project.tracks.find((t) => t.kind === desiredKind && !t.locked) ??
+          null;
+
+    if (!targetTrack) {
+      pendingDropRef.current = null;
+      return null;
+    }
+
+    const start = Math.max(0, snapped);
+    pendingDropRef.current = {
+      trackId: targetTrack.id,
+      trackName: targetTrack.name,
+      start,
+    };
+    const previewDur =
+      draggingAsset.asset.kind === "image"
+        ? 5.0
+        : Math.max(0.5, draggingAsset.asset.duration);
+    return {
+      trackId: targetTrack.id,
+      trackName: targetTrack.name,
+      start,
+      duration: previewDur,
+      name: draggingAsset.asset.name,
+    };
+  }, [draggingAsset, orderedTracks, pps, project.tracks, snapPoints, pendingDropRef]);
 
   const handleRulerMouseDown = (e: React.MouseEvent) => {
     e.preventDefault();
@@ -369,7 +475,7 @@ export const Timeline: React.FC<TimelineProps> = ({
         </div>
       </div>
 
-      <div className="timeline-body">
+      <div ref={timelineBodyRef} className="timeline-body">
         <div className="track-headers">
           <div className="ruler-corner">
             <span>轨道</span>
@@ -627,6 +733,7 @@ export const Timeline: React.FC<TimelineProps> = ({
                 }
                 return c.trackId === tr.id;
               });
+              const isDropTarget = assetDropPreview?.trackId === tr.id;
 
               return (
                 <div
@@ -644,15 +751,51 @@ export const Timeline: React.FC<TimelineProps> = ({
                   }}
                   style={{
                     height: ROW_HEIGHT,
-                    borderBottom: "1px solid #1c202a",
+                    borderBottom: isDropTarget
+                      ? "1px solid rgba(245, 158, 11, 0.75)"
+                      : "1px solid #1c202a",
                     position: "relative",
-                    background: tr.locked
+                    background: isDropTarget
+                      ? "rgba(245, 158, 11, 0.13)"
+                      : tr.locked
                       ? "repeating-linear-gradient(-45deg, #101217, #101217 8px, #14171e 8px, #14171e 16px)"
                       : tr.kind === "audio"
                       ? "#0d1112"
                       : "#0f1117",
+                    transition: "background 80ms ease",
                   }}
                 >
+                  {/* Live Ghost Clip Preview when dragging from Media Library */}
+                  {isDropTarget && assetDropPreview && (
+                    <div
+                      style={{
+                        position: "absolute",
+                        left: assetDropPreview.start * pps,
+                        width: Math.max(40, assetDropPreview.duration * pps),
+                        top: 4,
+                        bottom: 4,
+                        borderRadius: 6,
+                        background: "rgba(245, 158, 11, 0.25)",
+                        border: "1.5px dashed #fbbf24",
+                        color: "#fef3c7",
+                        fontSize: 11,
+                        fontWeight: 600,
+                        padding: "4px 8px",
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 6,
+                        whiteSpace: "nowrap",
+                        overflow: "hidden",
+                        pointerEvents: "none",
+                        zIndex: 15,
+                      }}
+                    >
+                      <span>
+                        + {assetDropPreview.name} · {assetDropPreview.trackName} @{" "}
+                        {formatTimecode(assetDropPreview.start, project.fps)}
+                      </span>
+                    </div>
+                  )}
                   {clipsInTrack.map((c) => {
                     let displayStart = c.start;
                     let displayDur = c.duration;

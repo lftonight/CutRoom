@@ -55,7 +55,7 @@
 
 ### 方式一：直接下载绿色版开箱即用（推荐普通用户）
 
-1. **下载 CutRoom**：前往本仓库右侧 **[Releases](../../releases)** 页面，下载最新版 `CutRoom-v0.3.0-windows-x64.zip`（或单文件 `cutroom.exe`）并解压到任意目录。
+1. **下载 CutRoom**：前往本仓库右侧 **[Releases](../../releases)** 页面，下载最新版 `CutRoom-v0.3.1-windows-x64.zip`（或单文件 `cutroom.exe`）并解压到任意目录。
 2. **准备 FFmpeg**（用于媒体索引、波形生成与硬件导出）：
    - 在终端执行 `winget install Gyan.FFmpeg` 并重开终端（或将 `ffmpeg.exe` 与 `ffprobe.exe` 放在 `cutroom.exe` 同目录 / 写入系统 `PATH` / 设置环境变量 `CUTROOM_FFMPEG`）。
 3. **（可选）一键安装 8 款免费商用中英文字体**：

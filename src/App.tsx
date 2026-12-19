@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import {
   Bot,
@@ -24,6 +25,7 @@ import {
   ClipTransform,
   ColorGrade,
   ExportRequest,
+  MediaAsset,
   Snapshot,
   TextStyle,
   Track,
@@ -33,7 +35,7 @@ import {
   formatDurationShort,
 } from "./types";
 import { PreviewPlayer } from "./components/PreviewPlayer";
-import { Timeline } from "./components/Timeline";
+import { PendingAssetDrop, Timeline } from "./components/Timeline";
 import { Inspector } from "./components/Inspector";
 import { ExportModal } from "./components/ExportModal";
 
@@ -49,9 +51,16 @@ export default function App() {
   const [activeExportJobId, setActiveExportJobId] = useState<string | null>(null);
   const [exportProgressMap, setExportProgressMap] = useState<Record<string, number>>({});
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [draggingAsset, setDraggingAsset] = useState<{
+    asset: MediaAsset;
+    x: number;
+    y: number;
+  } | null>(null);
+  const [osDropHover, setOsDropHover] = useState<boolean>(false);
 
   const playheadRef = useRef<number>(0);
   const durationRef = useRef<number>(0);
+  const pendingDropRef = useRef<PendingAssetDrop | null>(null);
 
   const flash = useCallback((msg: string) => {
     setStatusMsg(msg);
@@ -134,6 +143,53 @@ export default function App() {
       unlistenPlay?.();
     };
   }, [refresh]);
+
+  // Native Windows Explorer drag-and-drop import (videos, audio, images, .srt)
+  useEffect(() => {
+    let unlistenDrop: (() => void) | undefined;
+    (async () => {
+      try {
+        unlistenDrop = await getCurrentWebview().onDragDropEvent(async (event) => {
+          const p = event.payload;
+          if (p.type === "enter" || p.type === "over") {
+            setOsDropHover(true);
+          } else if (p.type === "leave") {
+            setOsDropHover(false);
+          } else if (p.type === "drop") {
+            setOsDropHover(false);
+            const paths = p.paths ?? [];
+            if (paths.length === 0) return;
+            const srtFiles = paths.filter((f) => f.toLowerCase().endsWith(".srt"));
+            const mediaFiles = paths.filter((f) => !f.toLowerCase().endsWith(".srt"));
+            if (mediaFiles.length > 0) {
+              flash(`正在导入拖入的 ${mediaFiles.length} 个媒体文件...`);
+              try {
+                const s = await invoke<Snapshot>("import_media_files", { paths: mediaFiles });
+                applySnap(s);
+                flash(`成功导入 ${mediaFiles.length} 个素材`);
+              } catch (e) {
+                flash(`导入失败: ${e}`);
+              }
+            }
+            for (const srt of srtFiles) {
+              try {
+                const s = await invoke<Snapshot>("import_srt_cmd", { path: srt, append: false });
+                applySnap(s);
+                flash(`已导入字幕 (${s.project.captions.length} 条)`);
+              } catch (e) {
+                flash(`SRT 导入失败: ${e}`);
+              }
+            }
+          }
+        });
+      } catch {
+        /* ignore outside Tauri */
+      }
+    })();
+    return () => {
+      unlistenDrop?.();
+    };
+  }, [applySnap, flash]);
 
   useEffect(() => {
     if (!isPlaying) return;
@@ -238,6 +294,53 @@ export default function App() {
       }
     },
     [flash, applySnap]
+  );
+
+  // Pointer-based drag from Media Library to Timeline (100% immune to WebView2 HTML5 DnD interception!)
+  const startAssetDrag = useCallback(
+    (e: React.MouseEvent, asset: MediaAsset) => {
+      if (e.button !== 0) return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest("button")) return;
+
+      const startX = e.clientX;
+      const startY = e.clientY;
+      let started = false;
+      pendingDropRef.current = null;
+
+      const onMove = (ev: MouseEvent) => {
+        const dist = Math.hypot(ev.clientX - startX, ev.clientY - startY);
+        if (!started && dist >= 6) {
+          started = true;
+          document.body.style.cursor = "grabbing";
+          document.body.style.userSelect = "none";
+        }
+        if (started) {
+          setDraggingAsset({ asset, x: ev.clientX, y: ev.clientY });
+        }
+      };
+
+      const onUp = () => {
+        window.removeEventListener("mousemove", onMove);
+        window.removeEventListener("mouseup", onUp);
+        document.body.style.cursor = "";
+        document.body.style.userSelect = "";
+        if (started) {
+          const drop = pendingDropRef.current;
+          setDraggingAsset(null);
+          pendingDropRef.current = null;
+          if (drop) {
+            handleAddClip(asset.id, drop.start, drop.trackId).then(() => {
+              flash(`已拖入 ${drop.trackName} @ ${drop.start.toFixed(2)}s`);
+            });
+          }
+        }
+      };
+
+      window.addEventListener("mousemove", onMove);
+      window.addEventListener("mouseup", onUp);
+    },
+    [handleAddClip, flash]
   );
 
   const handleSplitAtPlayhead = useCallback(async () => {
@@ -518,16 +621,19 @@ export default function App() {
                   <div
                     key={asset.id}
                     className="media-card"
-                    draggable
-                    onDragStart={(e) => {
-                      e.dataTransfer.setData("application/x-cutroom-asset", asset.id);
-                    }}
+                    onMouseDown={(e) => startAssetDrag(e, asset)}
                     onDoubleClick={() => handleAddClip(asset.id)}
-                    title={`${asset.name}\n双击或拖拽到时间线`}
+                    style={{
+                      cursor: "grab",
+                      userSelect: "none",
+                      opacity: draggingAsset?.asset.id === asset.id ? 0.55 : 1,
+                    }}
+                    title={`${asset.name}\n按住左键拖拽到下方轨道，或双击 / 点右上角 + 添加`}
                   >
                     <div className="media-thumb">
                       {asset.thumbPath ? (
                         <img
+                          draggable={false}
                           src={`${snap.runtime.mediaBaseUrl}/thumb/${asset.id}`}
                           alt={asset.name}
                         />
@@ -776,6 +882,8 @@ export default function App() {
         duration={snap.duration}
         selectedClipId={selectedClipId}
         selectedCaptionId={selectedCaptionId}
+        draggingAsset={draggingAsset}
+        pendingDropRef={pendingDropRef}
         onSelectClip={setSelectedClipId}
         onSelectCaption={setSelectedCaptionId}
         onSeek={seek}
@@ -849,6 +957,81 @@ export default function App() {
           handleAddClip(assetId, start, trackId)
         }
       />
+
+      {/* Floating Ghost Card while dragging an asset from Media Library to Timeline */}
+      {draggingAsset && (
+        <div
+          style={{
+            position: "fixed",
+            left: draggingAsset.x + 14,
+            top: draggingAsset.y + 14,
+            zIndex: 9999,
+            pointerEvents: "none",
+            width: 170,
+            background: "rgba(22, 25, 34, 0.94)",
+            border: "1.5px solid #fbbf24",
+            borderRadius: 8,
+            padding: 6,
+            boxShadow: "0 12px 30px rgba(0,0,0,0.65)",
+            display: "flex",
+            alignItems: "center",
+            gap: 8,
+          }}
+        >
+          {draggingAsset.asset.thumbPath ? (
+            <img
+              src={`${snap.runtime.mediaBaseUrl}/thumb/${draggingAsset.asset.id}`}
+              alt=""
+              style={{ width: 42, height: 28, objectFit: "cover", borderRadius: 4, flexShrink: 0 }}
+            />
+          ) : draggingAsset.asset.kind === "audio" ? (
+            <Music size={18} color="var(--audio-clip)" />
+          ) : (
+            <Film size={18} color="var(--video-clip)" />
+          )}
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <div
+              style={{
+                fontSize: 11,
+                fontWeight: 600,
+                color: "#fff",
+                whiteSpace: "nowrap",
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+              }}
+            >
+              {draggingAsset.asset.name}
+            </div>
+            <div className="tabular" style={{ fontSize: 10, color: "#fde68a" }}>
+              {formatDurationShort(draggingAsset.asset.duration)} · 拖至轨道松开
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Windows File Explorer Drag-and-Drop Overlay */}
+      {osDropHover && (
+        <div
+          style={{
+            position: "fixed",
+            inset: 10,
+            zIndex: 9998,
+            pointerEvents: "none",
+            borderRadius: 12,
+            border: "2px dashed #fbbf24",
+            background: "rgba(14, 15, 18, 0.72)",
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: 10,
+            color: "#fef3c7",
+          }}
+        >
+          <Upload size={38} color="#fbbf24" />
+          <div style={{ fontSize: 16, fontWeight: 700 }}>松开鼠标即可导入视频 / 音频 / 图片 / SRT 字幕</div>
+        </div>
+      )}
 
       {exportOpen && (
         <ExportModal
