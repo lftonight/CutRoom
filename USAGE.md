@@ -1,40 +1,44 @@
-# CutRoom 快速上手指南（Phase 3）
+# CutRoom Quick Usage Guide
 
-## 1. 启动与快捷键
+**English** | [简体中文](USAGE.zh-CN.md)
 
-- 双击 `Launch-CutRoom.bat`（或直接运行 `src-tauri\target\release\cutroom.exe`，仅 ~4.5 MB）
-- 常用快捷键：
-  - `Space`：播放 / 暂停
-  - `S`：在播放头位置分割片段（音画同步分割）
-  - `Delete` / `Shift + Delete`：删除 / 波纹删除（自动补齐空隙）
-  - `Ctrl + Z` / `Ctrl + Y`：撤销 / 重做（包含所有 AI MCP 操作）
-  - `I` / `O`：标记导出入点 / 出点
-  - `M`：在播放头添加时间标记
-  - `Ctrl + 滚轮`：缩放时间线
+## 1. Launch & Keyboard Shortcuts
 
-## 2. 特效、运镜、音效与开源字体（Phase 3 新特性）
+- Run `cutroom.exe` (only ~4.5 MB, portable) or double-click `Launch-CutRoom.bat`.
+- Core shortcuts:
+  - `Space`: Play / Pause
+  - `S`: Split clip at playhead (video + linked audio stay in sync)
+  - `Delete` / `Shift + Delete`: Delete / Ripple delete (automatically closes gaps)
+  - `Ctrl + Z` / `Ctrl + Y`: Undo / Redo (covers both human edits and AI MCP actions)
+  - `I` / `O`: Mark export In / Out range
+  - `M`: Add timeline marker at playhead
+  - `Ctrl + Mouse Wheel`: Zoom timeline in/out
 
-### ① 运镜特效（15 款）与转场特效（26 款）
-1. 在时间线点选任意 **视频 / 图片** 片段，切到右侧 **特效·音效** 页签。
-2. **运镜 (15)**：支持推拉摇移（缓慢推近/拉远、纪录片深推、四向电影摇镜）、真实动感（手持呼吸感、8 字柔和悬浮、荷式微旋）、高燃节奏（急推冲击、急拉回弹、重击震动、心跳律动）与暗角聚焦推；可实时微调 **幅度** 与 **速度**。
-3. **转场 (26)**：支持基础淡变（叠化、黑场、闪白、灰度）、四向擦除/斜切、四向滑动推入、几何镜头（圆形展开/闭合、雷达旋转、左右/上下拉开）及创意特效（放大切换、像素化、动感模糊、横向挤压、百叶窗切片）。相邻两个镜头间套用时，导出阶段会自动使用原生零漂移 FFmpeg `xfade` 渲染。
+## 2. Importing & Timeline Editing
 
-### ② 开源工作室音效库（20 款，CC0 免费商用）
-- 切到右侧 **特效·音效 → 音效 (20)**，点击任意音效右侧的 **▶** 按钮即可实时试听，点击 **+ 铺轨** 会自动将 48 kHz 立体声 WAV 插入到当前播放头的空闲音轨上（智能避让 `A1` 主旁白轨）。
+- **Import Media**: Click the upload icon in the `MEDIA` bin, or simply **drag video/audio/image/`.srt` files directly from Windows File Explorer** into the CutRoom window.
+- **Place on Timeline**:
+  - **Drag** any card from the left `MEDIA` bin onto `V1`, `V2`, `A1`, or `A2` (a floating preview card and magnetic ghost block show the exact landing time);
+  - Or **double-click** a card / click the hover **`+`** button to append to the timeline.
+- **Trim & Move**: Drag clips horizontally/vertically across tracks, or drag the left/right edges to trim.
 
-### ③ 开源免费商用字幕 & 标题字体（21 款 + 自由扩展）
-- 选中标题片段（**属性** 页签）或打开 **配音·字幕 → 全局字幕样式**，即可在 **得意黑 / 霞鹜文楷 / 站酷快乐体 / 站酷庆科黄油体 / 站酷小薇LOGO体 / 马善政毛笔楷书 / 钟齐志莽行书 / JetBrains Mono** 及系统字体间一键切换，预览与 NVENC 导出 1:1 一致。
-- 点击字体下拉框右上角的 **文件夹图标**，可打开 `%LOCALAPPDATA%\CutRoom\fonts`，把网上下载的任意开源 `.ttf` / `.otf` 字体拖进去再点 **刷新** 即可立即使用。
+## 3. Color Grading, Motions, Transitions, SFX & Fonts
 
-## 3. 录屏缩放、配音与字幕实操
+- **3-Wheel Color Grading**: Select any video/image clip → use the **Shadows / Midtones / Highlights** wheels or Exposure/Contrast/Saturate/Temp/Tint sliders in the right Inspector (double-click any wheel to reset), or apply one of 6 built-in Look presets.
+- **Camera Motions (15) & Transitions (26)**: Switch to the **FX & SFX** tab → apply motions (Ken Burns, Cinema Pans, Handheld, Shake Impact, Punch Zoom, Dutch Tilt, Vignette Pulse, etc.) with custom intensity/speed, or pick from 26 real FFmpeg `xfade` transitions. Adjacent full-frame clips on the same video track render with zero timeline drift.
+- **Royalty-Free Studio SFX (20 CC0 WAVs)**: In **FX & SFX → SFX**, click **▶** to audition live and **+ Place** to drop at the playhead onto a free secondary audio track (without overwriting `A1` narration).
+- **21 Open-Source & System Fonts**: Run `scripts/download-ofl-fonts.ps1` to install 8 SIL OFL 1.1 commercial-free fonts into `%LOCALAPPDATA%\CutRoom\fonts`, or drop any custom `.ttf`/`.otf` into that folder via the folder icon in the Font Picker.
 
-- **平滑推拉放大（Zoom Move）**：选中视频片段 → 右侧 **属性 → 点击画面取焦** → 点击预览画面重点区域 → **+ 在播放头添加平滑放大**。
-- **画中画遮罩（PiP）**：选中 `V2` 片段 → 一键点击 `右下画中画` / `圆形头像`。
-- **一键离线配音 + 字幕 + BGM 闪避**：右侧 **配音·字幕** 输入文案生成配音并同步写 `CC` 字幕；选中 `A2` BGM 开启 **当 A1 说话时自动压低本轨**；选中口播可一键 **检测并剪除静音气口**。
+## 4. Zoom Move, PiP, Voiceover, Captions & Auto-Ducking
 
-## 4. 让 AI Agent 通过 MCP（42 个工具）全自动剪片
+- **Focus Zoom Move**: Select a clip → Inspector → click **Pick Focus** → click anywhere on the preview stage → click **+ Add Smooth Zoom**.
+- **Picture-in-Picture (PiP)**: Place an overlay clip on `V2` → click **Bottom-Right PiP** or **Circle Avatar** preset.
+- **Offline Voiceover + Subtitles + BGM Ducking**: Open the **Voice & Captions** tab → enter narration text → pick an offline Windows 11 voice (or configure an OpenAI-compatible TTS endpoint) → generate narration + synchronized `CC` subtitle in one click. Select your `A2` BGM clip and enable **Auto-Duck under A1** (`-14 dB`), or click **Detect & Cut Silences** on any voice track.
 
-启动 CutRoom 后，直接向已连接 MCP（`http://127.0.0.1:47920/mcp`）的 AI 发送自然语言指令，例如：
-- “给两段镜头之间加上 0.6 秒圆形展开转场，在切换点插入 `whoosh_fast` 和 `boom_impact` 音效”
-- “给第一个镜头套用缓慢推近运镜，第二个镜头套用重击震动”
-- “标题换成得意黑字体，全局字幕换成马善政毛笔楷书，用微软康康配一段旁白并让 BGM 自动闪避 14dB，最后用 NVENC 导出 1080p 成片”
+## 5. Exporting with NVENC
+
+Click the white **Export** pill in the top-right corner to choose aspect ratio (`Original`, `9:16 Vertical`, `1:1 Square`, `4:5 Portrait`), resolution (`720p`–`4K`), hardware encoder (`h264_nvenc` / `hevc_nvenc` / `libx264`), loudness target (`-14 / -16 / -23 LUFS`), and burned-in ASS captions.
+
+## 6. AI Agent Automation (42 MCP Tools)
+
+While CutRoom is running, connect any MCP-compatible AI agent to `http://127.0.0.1:47920/mcp` (or use `scripts/mcp-bridge.mjs` for stdio clients). See [`docs/AGENT_GUIDE.md`](docs/AGENT_GUIDE.md) for the full 42-tool API reference and direct PowerShell/Python examples.

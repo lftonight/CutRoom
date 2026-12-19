@@ -1,25 +1,27 @@
-# CutRoom AI Agent 自动化调用手册（42 个 MCP 工具）
+# CutRoom AI Agent Automation Guide (42 MCP Tools)
 
-> 本指南面向所有支持终端或 MCP 协议的 AI Agent（Claude Code / Antigravity / Cursor / Codex / WorkBuddy 等），帮助你零人工干预操控本地轻量开源视频编辑器 **CutRoom**，完成从素材导入、看帧理解、粗剪、运镜转场、音效配音、字幕字体到 NVENC 硬件导出的全流程。
+**English** | [简体中文](AGENT_GUIDE.zh-CN.md)
+
+> This playbook is written for AI Agents (Claude Code, Antigravity, Cursor, Codex, WorkBuddy, or custom scripts) to launch and programmatically control **CutRoom** — handling media import, visual frame inspection, rough cuts, silence removal, smooth focus zooms, PiP masks, 15 camera motions, 26 real `xfade` transitions, 20 CC0 SFX, offline TTS voiceovers, 21 fonts, ASS captions, BGM auto-ducking, and NVENC hardware export.
 
 ---
 
-## 1. 本地服务入口速查
+## 1. Local Service Endpoints
 
-| 端点 / 文件 | 地址 / 路径 | 说明 |
+| Endpoint / Path | URL / Location | Description |
 |---|---|---|
-| 健康检查 | `GET http://127.0.0.1:47920/health` | 检测软件是否已运行、NVENC 状态与资产数 |
-| MCP HTTP 端点 | `POST http://127.0.0.1:47920/mcp` | JSON-RPC 2.0 Streamable HTTP（仅限本机 Loopback） |
-| MCP Stdio 桥接 | `node <CutRoom目录>/scripts/mcp-bridge.mjs` | 供仅支持 stdio 的 MCP 客户端接入 |
-| 音效实时流 | `GET http://127.0.0.1:47920/sfx/{sfx_id}` | 按需合成/返回 48 kHz 立体声 WAV |
-| 字体文件流 | `GET http://127.0.0.1:47920/font/{font_id}` | 返回对应 `.ttf`/`.otf`/`.ttc` 字体字节 |
-| 自定义开源字体目录 | `%LOCALAPPDATA%\CutRoom\fonts` | 放入 `.ttf`/`.otf` 后调用 `list_fonts` 即生效 |
+| Health Check | `GET http://127.0.0.1:47920/health` | Checks if CutRoom is online, NVENC status, and catalog counts |
+| MCP HTTP Endpoint | `POST http://127.0.0.1:47920/mcp` | JSON-RPC 2.0 Streamable HTTP (loopback-only) |
+| MCP Stdio Bridge | `node <CUTROOM_DIR>/scripts/mcp-bridge.mjs` | Bridges stdio-only MCP clients to `:47920/mcp` |
+| SFX Stream | `GET http://127.0.0.1:47920/sfx/{sfx_id}` | Synthesizes/returns cached 48 kHz stereo WAV |
+| Font Stream | `GET http://127.0.0.1:47920/font/{font_id}` | Streams `.ttf` / `.otf` / `.ttc` bytes |
+| Custom Fonts Folder | `%LOCALAPPDATA%\CutRoom\fonts` | Drop `.ttf`/`.otf` files here and call `list_fonts` |
 
 ---
 
-## 2. 第一步：检测并启动 CutRoom
+## 2. Step 1: Ensure CutRoom Is Running
 
-调用工具前，先检测 `:47920/health`；若未在线则拉起 `cutroom.exe`（若已运行直接复用，不要重复启动）：
+Always check `/health` first. Launch `cutroom.exe` only if it is not already running:
 
 ```powershell
 function Ensure-CutRoomReady([string]$ExePath = ".\src-tauri\target\release\cutroom.exe") {
@@ -42,11 +44,11 @@ function Ensure-CutRoomReady([string]$ExePath = ".\src-tauri\target\release\cutr
 
 ---
 
-## 3. 两种调用方式
+## 3. Two Ways to Call Tools
 
-### 方式 A：标准 MCP 客户端配置
+### Option A: Native MCP Client Config
 
-- **Streamable HTTP**：
+- **Streamable HTTP**:
   ```json
   {
     "mcpServers": {
@@ -54,21 +56,21 @@ function Ensure-CutRoomReady([string]$ExePath = ".\src-tauri\target\release\cutr
     }
   }
   ```
-- **Stdio 桥接**：
+- **Stdio Bridge**:
   ```json
   {
     "mcpServers": {
       "cutroom": {
         "command": "node",
-        "args": ["<CutRoom目录>\\scripts\\mcp-bridge.mjs"]
+        "args": ["<CUTROOM_DIR>\\scripts\\mcp-bridge.mjs"]
       }
     }
   }
   ```
 
-### 方式 B：直接通过 HTTP JSON-RPC 2.0 调用（无需 MCP 客户端）
+### Option B: Direct HTTP JSON-RPC 2.0 (No MCP Plugin Needed)
 
-#### PowerShell（⚠️ 务必转成 UTF-8 字节数组，防止中文乱码）
+#### PowerShell (Always send UTF-8 byte array to preserve Unicode/CJK text!)
 ```powershell
 function Invoke-CutRoomTool {
   param(
@@ -120,70 +122,70 @@ def cutroom(tool_name: str, args: dict | None = None):
 
 ---
 
-## 4. 全部 42 个 MCP 工具速查表
+## 4. Complete 42-Tool Reference
 
-> 所有时间单位为 **秒**；视频轨 `V1, V2, V3...`（轨号越大越靠上层）；音频轨 `A1, A2, A3...`；字幕位于 `CC` 轨；每次编辑均可 `history(action="undo")` 撤销。
+> All timestamps are in **seconds**. Video tracks are `V1, V2, V3...` (higher overlays lower); audio tracks are `A1, A2, A3...`; subtitles live on the `CC` track. Every mutation pushes an undo step (`history(action="undo")`).
 
-### ① 工程、序列与媒体查看（7 个）
-- `get_project()` — 获取工程配置、所有轨道/片段/字幕/标记/播放头
-- `set_sequence(width?, height?, fps?, name?)` — 设置分辨率（如 `1920x1080` / `1080x1920` / `3840x2160`）与帧率
-- `list_media()` — 列出素材库资产
-- `import_media(paths: string[])` — 导入本地视频/音频/图片
-- `look_at_media(asset_id, frames?)` — 返回时间戳网格缩略图（Base64 JPEG）
-- `get_frame(time?)` — 抽取时间线指定时间点预览帧（Base64 JPEG）
-- `note_media(asset_id, notes)` — 为素材写入场景备注
+### Project & Media Inspection (7)
+- `get_project()` — Full sequence state, tracks, clips, captions, markers, playhead
+- `set_sequence(width?, height?, fps?, name?)` — Update resolution/FPS/project name
+- `list_media()` — List all imported assets and their IDs
+- `import_media(paths: string[])` — Probe and index local video/audio/image files
+- `look_at_media(asset_id, frames?)` — Return timestamped JPEG contact sheet (base64)
+- `get_frame(time?)` — Extract 640px JPEG preview frame at timeline timestamp
+- `note_media(asset_id, notes)` — Attach notes to a library asset
 
-### ② 时间线剪辑与控制（11 个）
-- `add_clip(asset_id, start?, track?, source_start?, duration?)` — 铺轨（带音轨的视频自动联动到 `A1`）
-- `move_clip(clip_id, start, track?)` — 移动片段（含联动音画）
-- `trim_clip(clip_id, start?, end?)` — 裁剪片段头尾
-- `split_clip(clip_id, at)` — 在指定时间点分割（音画联动）
-- `delete_clips(clip_ids: string[], ripple?)` — 删除片段（`ripple: true` 波纹补齐）
-- `remove_range(start, end, tracks?)` — 跨轨波纹删段（适合去口播静音）
-- `set_speed(clip_id, speed)` — 变速 `0.1 ~ 16.0` 并自动推移后续片段
-- `add_track(kind: "video"|"audio")` — 新增轨道
-- `set_marker(time, label, color?)` — 添加时间标记
-- `playback(action: "play"|"pause"|"seek", time?)` — 控制播放头
-- `history(action: "undo"|"redo")` — 撤销 / 重做
+### Timeline Editing & Transport (11)
+- `add_clip(asset_id, start?, track?, source_start?, duration?)` — Place clip on timeline (auto-links video audio to `A1`)
+- `move_clip(clip_id, start, track?)` — Move clip (and linked pair)
+- `trim_clip(clip_id, start?, end?)` — Trim clip start/end edges
+- `split_clip(clip_id, at)` — Split clip (and linked pair) at timestamp
+- `delete_clips(clip_ids: string[], ripple?)` — Delete clips (`ripple: true` closes gaps)
+- `remove_range(start, end, tracks?)` — Ripple-remove `[start, end]` across unlocked tracks
+- `set_speed(clip_id, speed)` — Speed `0.1..16.0` with ripple shift
+- `add_track(kind: "video"|"audio")` — Append new video or audio track
+- `set_marker(time, label, color?)` — Add timeline marker
+- `playback(action: "play"|"pause"|"seek", time?)` — Control playhead
+- `history(action: "undo"|"redo")` — Undo or redo last edit
 
-### ③ 缩放、平滑聚焦、画中画遮罩与调色（6 个）
-- `set_transform(clip_id, scale?, x?, y?, rotation?, reset?)` — 静态构图/画中画（`x, y` 相对中心 `-1..1`）
-- `add_zoom(clip_id, start, duration, scale, focus_x?, focus_y?, ease?)` — 平滑推拉放大关键帧（`start` 相对片段起点，`focus_x/y` 为 `0..1` 绝对比例）
-- `clear_zooms(clip_id, zoom_id?)` — 清除放大关键帧
-- `set_mask(clip_id, enabled?, shape?: "rect"|"rounded"|"circle", corner_radius?, border_width?, border_color?, shadow?)` — 画中画遮罩
-- `list_looks()` — 列出 6 套内置 Look（`Cinematic` / `Warm Film` / `Cool Teal` / `Noir` / `Vivid` / `Soft Matte`）
-- `set_grade(clip_ids: string[], look?, look_intensity?, exposure?, contrast?, saturation?, temperature?, tint?, enabled?)` — 调色
+### Framing, Zoom Move, PiP Masks & Color Grading (6)
+- `set_transform(clip_id, scale?, x?, y?, rotation?, reset?)` — Static transform (`x, y` offset from center in `-1.0..1.0`)
+- `add_zoom(clip_id, start, duration, scale, focus_x?, focus_y?, ease?)` — Smooth ease-in/hold/ease-out zoom (`start` relative to clip start; `focus_x, focus_y` in `0.0..1.0`)
+- `clear_zooms(clip_id, zoom_id?)` — Remove one or all zoom moves
+- `set_mask(clip_id, enabled?, shape?: "rect"|"rounded"|"circle", corner_radius?, border_width?, border_color?, shadow?)` — Rounded/Circle PiP mask
+- `list_looks()` — List 6 built-in looks (`Cinematic`, `Warm Film`, `Cool Teal`, `Noir`, `Vivid`, `Soft Matte`)
+- `set_grade(clip_ids: string[], look?, look_intensity?, exposure?, contrast?, saturation?, temperature?, tint?, enabled?)` — Color grading
 
-### ④ 15 款运镜 & 26 款真 `xfade` 转场（4 个）
+### 15 Camera Motions & 26 Native `xfade` Transitions (4)
 - `list_motions()` / `set_motion(clip_id, preset, intensity?, speed?)`
-  - 可用 ID：`kenBurnsIn`, `kenBurnsOut`, `dramaticPush`, `panLeft`, `panRight`, `panUp`, `panDown`, `handheld`, `float`, `dutchTilt`, `punchZoomIn`, `whipZoomOut`, `shakeImpact`, `heartbeat`, `vigPulse`（或 `"none"`）
+  - Presets: `kenBurnsIn`, `kenBurnsOut`, `dramaticPush`, `panLeft`, `panRight`, `panUp`, `panDown`, `handheld`, `float`, `dutchTilt`, `punchZoomIn`, `whipZoomOut`, `shakeImpact`, `heartbeat`, `vigPulse` (or `"none"`)
 - `list_transitions()` / `set_transition(clip_id, kind, duration?)`
-  - 可用 ID：`dissolve`, `fade`, `dipToBlack`, `fadeWhite`, `fadeGrays`, `wipe`, `wipeRight`, `wipeUp`, `wipeDown`, `diagTl`, `slideLeft`, `slideRight`, `slideUp`, `slideDown`, `smoothLeft`, `smoothRight`, `circleOpen`, `circleClose`, `radial`, `horzOpen`, `vertOpen`, `zoomIn`, `pixelize`, `hBlur`, `squeezeH`, `hlSlice`（或 `"none"`）
+  - Kinds: `dissolve`, `fade`, `dipToBlack`, `fadeWhite`, `fadeGrays`, `wipe`, `wipeRight`, `wipeUp`, `wipeDown`, `diagTl`, `slideLeft`, `slideRight`, `slideUp`, `slideDown`, `smoothLeft`, `smoothRight`, `circleOpen`, `circleClose`, `radial`, `horzOpen`, `vertOpen`, `zoomIn`, `pixelize`, `hBlur`, `squeezeH`, `hlSlice` (or `"none"`)
 
-### ⑤ 离线配音、20 款 CC0 音效与混音（7 个）
-- `list_voices()` — 列出 Windows 11 本地离线音色
-- `generate_voiceover(text, voice?, rate?, start?, track?, add_caption?, api_endpoint?, api_key?, api_model?)` — 生成配音并铺轨（可选同步写字幕，兼容外部 OpenAI TTS）
-- `list_sfx()` / `add_sfx(sfx_id, start?, track?, gain_db?)` — 合成并铺入 20 款 CC0 无版权音效：
-  - `whoosh_fast`, `whoosh_soft`, `whoosh_deep`, `swoosh_zoom`, `riser_cinematic`, `boom_impact`, `reverse_cymbal`, `pop_bubble`, `pop_soft`, `click_mouse`, `keyboard_type`, `camera_shutter`, `glitch_zap`, `ding_bell`, `chime_success`, `sparkle_magic`, `error_buzz`, `tick_countdown`, `vinyl_scratch`, `applause_warm`
-- `set_audio(clip_id, gain_db?, fade_in?, fade_out?)` — 音量与淡入淡出
-- `set_track_ducking(track, duck_under, duck_db?)` — 侧链压限自动闪避（例：`track="A2", duck_under="A1", duck_db=-14`）
-- `detect_silences(clip_id?, asset_id?, noise_db?, min_duration?)` — 检测静音停顿
+### Voiceover, 20 CC0 SFX & Mixing (7)
+- `list_voices()` — List installed Windows 11 offline voices
+- `generate_voiceover(text, voice?, rate?, start?, track?, add_caption?, api_endpoint?, api_key?, api_model?)` — Synthesize speech, place on audio track, optionally add synchronized `CC` caption
+- `list_sfx()` / `add_sfx(sfx_id, start?, track?, gain_db?)` — Synthesize/reuse cached 48 kHz WAV SFX and place on a free audio track:
+  - IDs: `whoosh_fast`, `whoosh_soft`, `whoosh_deep`, `swoosh_zoom`, `riser_cinematic`, `boom_impact`, `reverse_cymbal`, `pop_bubble`, `pop_soft`, `click_mouse`, `keyboard_type`, `camera_shutter`, `glitch_zap`, `ding_bell`, `chime_success`, `sparkle_magic`, `error_buzz`, `tick_countdown`, `vinyl_scratch`, `applause_warm`
+- `set_audio(clip_id, gain_db?, fade_in?, fade_out?)` — Clip gain & fades
+- `set_track_ducking(track, duck_under, duck_db?)` — Broadcast sidechain compression (e.g., `track="A2", duck_under="A1", duck_db=-14`)
+- `detect_silences(clip_id?, asset_id?, noise_db?, min_duration?)` — Detect silent pauses for dead-air removal
 
-### ⑥ 标题、字幕与 21 款字体（5 个）
-- `list_fonts()` — 列出所有已安装开源商用与系统字体
-- `add_title(text, start?, duration?, track?)` — 添加动效标题（自动选上方空闲视频轨，避免覆盖 `V2` 画中画）
-- `set_title_style(clip_id, text?, font_id?, font_size?, color?, x?, y?, animation?, bg_box?, bg_color?)` — 标题样式与字体
-- `set_captions(items?, append?, hidden?, font_id?, font_size?, color?, bg_color?, bg_opacity?, y?, animation?)` — `CC` 字幕与全局烧录样式
-- `import_srt(path, append?)` — 导入 `.srt` 字幕
+### Titles, Subtitles & Fonts (5)
+- `list_fonts()` — Discover custom SIL OFL fonts + curated system fonts
+- `add_title(text, start?, duration?, track?)` — Place animated title on a free upper video track
+- `set_title_style(clip_id, text?, font_id?, font_size?, color?, x?, y?, animation?, bg_box?, bg_color?)` — Style title content, font, position (`0..1`), animation, and background pill
+- `set_captions(items?, append?, hidden?, font_id?, font_size?, color?, bg_color?, bg_opacity?, y?, animation?)` — Manage `CC` subtitles & global ASS burn-in styling
+- `import_srt(path, append?)` — Import `.srt` file onto `CC` track
 
-### ⑦ 硬件导出（2 个）
-- `export(output_path, shape?, height?, codec?, quality?, loudness_lufs?, range_only?, burn_captions?)` — 后台 NVENC/QSV/x264 导出
-- `export_status(job_id?)` — 轮询进度直到 `state == "done"`
+### Hardware Export (2)
+- `export(output_path, shape?, height?, codec?, quality?, loudness_lufs?, range_only?, burn_captions?)` — Start background NVENC/QSV/x264 export
+- `export_status(job_id?)` — Poll progress (`0.0..1.0`) until `state == "done"`
 
 ---
 
-## 5. 关键避坑清单
-1. **坐标系区分**：`set_transform(x, y)` 相对画面中心（`-1.0 ~ 1.0`，`0,0` 为居中）；`add_zoom(focus_x, focus_y)` 与 `set_title_style(x, y)` 为画面绝对比例（`0.0 ~ 1.0`，`0,0` 为左上角）。
-2. **真 `xfade` 触发条件**：相邻两个全屏片段位于同一视频轨且接缝误差 `≤ 0.08s`，给后段设置 `set_transition` 即可触发零漂移原生 `xfade` 渲染。
-3. **去静音顺序**：用 `detect_silences` 获取区间后，请**从后往前**调用 `remove_range` 以避免时间戳位移。
-4. **PowerShell 5.1 编码**：发 HTTP JSON 时务必用 `[System.Text.Encoding]::UTF8.GetBytes(...)` 发送字节体。
+## 5. Key Tips & Pitfalls
+1. **Coordinate Conventions**: `set_transform(x, y)` is centered (`-1.0..1.0`, `0,0` = center), while `add_zoom(focus_x, focus_y)` and `set_title_style(x, y)` are normalized top-left (`0.0..1.0`, `0.5,0.5` = center).
+2. **Real `xfade` Transitions**: Place two full-frame clips back-to-back on the same video track (`gap <= 0.08s`) and call `set_transition` on the second clip for zero-drift native FFmpeg `xfade`.
+3. **Silence Cutting Order**: After `detect_silences`, always call `remove_range` **from latest to earliest** so earlier timestamps stay valid.
+4. **PowerShell 5.1 Encoding**: Always UTF-8 encode request JSON bytes before `Invoke-RestMethod`.
