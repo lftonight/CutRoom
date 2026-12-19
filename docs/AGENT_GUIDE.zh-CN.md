@@ -1,4 +1,4 @@
-# CutRoom AI Agent 自动化调用手册（42 个 MCP 工具）
+# CutRoom AI Agent 自动化调用手册（44 个 MCP 工具 + 多鼠标协同）
 
 [English](AGENT_GUIDE.md) | **简体中文**
 
@@ -122,7 +122,7 @@ def cutroom(tool_name: str, args: dict | None = None):
 
 ---
 
-## 4. 全部 42 个 MCP 工具速查表
+## 4. 全部 44 个 MCP 工具速查表
 
 > 所有时间单位为 **秒**；视频轨 `V1, V2, V3...`（轨号越大越靠上层）；音频轨 `A1, A2, A3...`；字幕位于 `CC` 轨；每次编辑均可 `history(action="undo")` 撤销。
 
@@ -181,6 +181,11 @@ def cutroom(tool_name: str, args: dict | None = None):
 ### ⑦ 硬件导出（2 个）
 - `export(output_path, shape?, height?, codec?, quality?, loudness_lufs?, range_only?, burn_captions?)` — 后台 NVENC/QSV/x264 导出
 - `export_status(job_id?)` — 轮询进度直到 `state == "done"`
+
+### ⑧ 多智能体多鼠标协同可视化（2 个）
+- `agent_cursor(agent_id?, agent_name?, color?, action?, target_kind?, target_id?, time_sec?, norm_x?, norm_y?, click?, dragging?, select_clip_id?, inspector_tab?, ttl_ms?, cursors?)` — 实时显示或批量编排多个 AI 光标在素材库、时间轴精确时间戳、预览画布与三色轮上的同步操作
+- `clear_agent_cursors(agent_id?)` — 清除单个或全部虚拟 AI 光标
+- **全工具自动联动**：任意 MCP 调用均会自动触发对应专职光标；并发多智能体时可在 `arguments` 中附带 `_agent: { id, name, color }` 或 HTTP 请求头 `X-CutRoom-Agent-Id/Name/Color` 区分不同智能体。
 
 ---
 

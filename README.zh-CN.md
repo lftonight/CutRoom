@@ -27,14 +27,15 @@
 | 转场与运镜 | Metal Shader | **26 款真 FFmpeg `xfade` 零漂移转场 + 15 款运镜预设 + 平滑推拉放大 (`Zoom Move`)** |
 | 配音、音效与混音 | CoreAudio / AVAudioEngine | **Windows 11 离线 TTS + OpenAI 兼容 TTS + 20 款纯 Rust DSP CC0 音效 + `sidechaincompress` 侧链闪避** |
 | 字幕与字体 | CoreText | **专属 `CC` 字幕轨 + `.srt` 导入 + `libass` 烧录 + 8 款 SIL OFL 免费商用开源字体 & 13 款系统字体** |
-| AI Agent 协同 | 本地 HTTP MCP | **本地 Axum MCP (`http://127.0.0.1:47920/mcp`，内置 42 个工具 + Stdio 桥接)** |
+| AI Agent 协同 | 本地 HTTP MCP | **本地 Axum MCP (`http://127.0.0.1:47920/mcp`，内置 44 个工具 + Stdio 桥接 + 多智能体多鼠标实时协同光标)** |
 
 ---
 
-## 2. 界面美学与前端页面改造说明（Obsidian Darkroom UI）
+## 2. 界面美学、前端改造与多智能体多鼠标协同（Obsidian Darkroom UI + v0.5.0）
 
-虽然 CutRoom 支持通过 42 个 MCP 工具交给 AI Agent 全自动剪辑，但面向人类创作者审片、精修与实时调色，我们在 `v0.4.0` 对整个前端页面进行了**对齐原版 Editroom 暗黑暗房审美**的深度重构（详见 [`docs/FRONTEND_UI.zh-CN.md`](docs/FRONTEND_UI.zh-CN.md)）：
+虽然 CutRoom 支持通过 44 个 MCP 工具交给 AI Agent 全自动剪辑，但面向人类创作者审片、精修与**实时围观 AI 多智能体协同剪辑**，我们在 `v0.4.0`–`v0.5.0` 对整个前端页面进行了**对齐原版 Editroom 暗黑暗房审美**与**多鼠标并发协同可视化**的深度升级（详见 [`docs/FRONTEND_UI.zh-CN.md`](docs/FRONTEND_UI.zh-CN.md)）：
 
+- **多智能体多鼠标同步工作模式（`v0.5.0` Live Swarm Cursors）**：类 Figma 多人协作体验——每当 AI Agent 通过 MCP 并发或依次操作 CutRoom 时，多达 5 个不同配色的专职 AI 光标（`Scout · 素材库`、`Director · 剪辑`、`Color · 调色运镜`、`Audio · 配音音效`、`Caption · 字幕排版`、`Render · NVENC`）会**同步滑翔到对应的素材卡片、精确时间轴时间戳、预览画布焦点、三色轮调色盘与导出按钮**，并伴随点击涟漪、区域高光框、运动虚线轨迹与实时动作胶囊；全程 `pointer-events: none` 不抢占你的物理鼠标。点击顶栏 **`Multi-Cursor`** 或右侧 `MCP` 面板中的 **「多鼠标协同演示」** 即可零门槛一键体验 5 个 AI 光标同时协作。
 - **纯黑暗房单色体系（Obsidian Monochrome）**：采用 `#050506` 影院画布与 `#101013` 哑光面板 + 超细发丝分割线，去除杂乱高饱和色块，仅在核心操作（白色圆形播放键、右上角白色 `Export` 胶囊、`✦ Magic MCP` 开关）上保留高对比视觉锚点，让目光 100% 聚焦画面本身。
 - **右侧交互式三色轮调色盘（`Shadows` / `Midtones` / `Highlights`）**：在选中视频片段的 `属性` 面板顶部直接集成专业电影级三色轮与细轨白点滑块，拖拽即可实时微调曝光、对比度、饱和度、色温与色调（双击任意色轮一键复位）。
 - **胶片缩略图时间线 + 专业包络可视化**：
@@ -68,7 +69,7 @@
 - **20 款 CC0 开源无版权工作室音效库**：纯 Rust DSP 实时合成 48 kHz 立体声 WAV（零版权隐患、不膨胀主程序体积），支持右侧面板 **实时试听 + 一键铺轨**。
 - **21 款开源商用 + 系统字体**：8 款 SIL OFL 1.1 免费商用中英文字体 + 13 款系统字体，`@font-face` 所见即所得预览 + `drawtext`/`libass` 高清导出，支持将任意 `.ttf`/`.otf` 拖入 `%LOCALAPPDATA%\CutRoom\fonts` 刷新生效。
 - **一键离线配音 + CC 字幕轨 + BGM 自动闪避 + 去静音气口**：内置 Windows 11 离线中英文音色并支持外接任意 OpenAI 兼容 TTS（CosyVoice / Kokoro / FishSpeech）；支持 `.srt` 导入、烧录动效 ASS 字幕与广播级侧链压限自动闪避。
-- **内置 42 个 AI Agent MCP 工具**：支持 AI 全自动看帧、剪辑、套运镜与转场、铺音效、配音加字幕、调色与硬件导出，每一步均支持 `Ctrl+Z` 撤销。
+- **内置 44 个 AI Agent MCP 工具 + 多鼠标协同可视化**：支持 AI 全自动看帧、剪辑、套运镜与转场、铺音效、配音加字幕、调色、多智能体光标可视化 (`agent_cursor`) 与硬件导出，每一步均支持 `Ctrl+Z` 撤销。
 
 ---
 
@@ -76,7 +77,7 @@
 
 ### 方式一：直接下载绿色版开箱即用（推荐普通用户）
 
-1. **下载 CutRoom**：前往本仓库右侧 **[Releases](../../releases)** 页面，下载最新版 `CutRoom-v0.4.0-windows-x64.zip`（或单文件 `cutroom.exe`）并解压到任意目录。
+1. **下载 CutRoom**：前往本仓库右侧 **[Releases](../../releases)** 页面，下载最新版 `CutRoom-v0.5.0-windows-x64.zip`（或单文件 `cutroom.exe`）并解压到任意目录。
 2. **准备 FFmpeg**（用于媒体索引、波形生成与硬件导出）：
    - 在终端执行 `winget install Gyan.FFmpeg` 并重开终端（或将 `ffmpeg.exe` 与 `ffprobe.exe` 放在 `cutroom.exe` 同目录 / 写入系统 `PATH` / 设置环境变量 `CUTROOM_FFMPEG`）。
 3. **（可选）一键安装 8 款免费商用中英文字体**：
@@ -101,7 +102,7 @@
 
 ---
 
-### 方式二：接入 AI Agent 自动剪辑（MCP 42 工具）
+### 方式二：接入 AI Agent 自动剪辑（MCP 44 工具 + 多鼠标协同）
 
 启动 CutRoom 后，本地服务自动监听 `http://127.0.0.1:47920/mcp`（仅限本机回环）。点击右上角 **`✦ Magic MCP`** 可随时查看连接配置与实时 AI 剪辑日志。
 

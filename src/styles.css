@@ -811,3 +811,206 @@ select:focus {
   justify-content: flex-end;
   gap: 8px;
 }
+
+/* ============================================================
+   Live Multi-Agent Swarm Cursors (v0.5.0)
+   ============================================================ */
+.agent-cursor-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 9500;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.agent-tether-svg {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+}
+
+.agent-tether-path {
+  opacity: 0.62;
+  animation: agent-tether-fade 0.85s ease-out forwards;
+}
+
+@keyframes agent-tether-fade {
+  0% {
+    opacity: 0.72;
+    stroke-dashoffset: 24;
+  }
+  100% {
+    opacity: 0;
+    stroke-dashoffset: 0;
+  }
+}
+
+.agent-target-halo {
+  position: fixed;
+  border-radius: 6px;
+  border: 1.5px solid rgba(56, 189, 248, 0.7);
+  pointer-events: none;
+  animation: agent-halo-pulse 1.55s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes agent-halo-pulse {
+  0% {
+    opacity: 0;
+    transform: scale(0.985);
+  }
+  16% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  75% {
+    opacity: 0.65;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.agent-cursor-node {
+  position: fixed;
+  left: 0;
+  top: 0;
+  will-change: transform, opacity;
+  transition: transform 440ms cubic-bezier(0.22, 1, 0.36, 1), opacity 320ms ease;
+  opacity: 1;
+}
+
+.agent-cursor-node.is-fading {
+  opacity: 0;
+}
+
+.agent-cursor-node.is-dragging .agent-pointer-svg {
+  transform: scale(1.08) rotate(-4deg);
+}
+
+.agent-pointer-svg {
+  display: block;
+  transform-origin: 3px 2px;
+  transition: transform 180ms ease;
+}
+
+.agent-click-ripple {
+  position: absolute;
+  left: -10px;
+  top: -10px;
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  border: 2px solid #38bdf8;
+  opacity: 0;
+  animation: agent-ripple 650ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes agent-ripple {
+  0% {
+    opacity: 0.95;
+    transform: scale(0.35);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(2.2);
+  }
+}
+
+.agent-cursor-tag {
+  position: absolute;
+  min-width: 118px;
+  max-width: 230px;
+  padding: 4px 8px 5px;
+  border-radius: 8px;
+  background: rgba(12, 12, 16, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  backdrop-filter: blur(10px);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  white-space: nowrap;
+}
+
+.agent-tag-header {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.agent-tag-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  animation: agent-dot-breathe 1.4s ease-in-out infinite;
+}
+
+@keyframes agent-dot-breathe {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.55;
+    transform: scale(0.8);
+  }
+}
+
+.agent-tag-name {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  line-height: 1.2;
+}
+
+.agent-tag-action {
+  font-size: 10px;
+  font-weight: 500;
+  opacity: 0.95;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.25;
+}
+
+/* Topbar Multiplayer Live Agents Pill */
+.btn-agents-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  height: 26px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+.btn-agents-live:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--text-primary);
+}
+.btn-agents-live.has-active {
+  background: rgba(56, 189, 248, 0.12);
+  border-color: rgba(56, 189, 248, 0.42);
+  color: #f4f4f5;
+}
+.btn-agents-live.is-muted {
+  opacity: 0.48;
+}
+.agent-avatar-stack {
+  display: inline-flex;
+  align-items: center;
+}
+.agent-avatar-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  border: 1.5px solid #0c0c0e;
+  margin-left: -3px;
+}
+.agent-avatar-dot:first-child {
+  margin-left: 0;
+}

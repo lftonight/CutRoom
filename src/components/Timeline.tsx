@@ -587,6 +587,8 @@ export const Timeline: React.FC<TimelineProps> = ({
         <div
           ref={scrollRef}
           className="track-scroll"
+          data-timeline-scroll="true"
+          data-pps={pps}
           onScroll={handleScrollSync}
           onClick={() => {
             onSelectClip(null);
@@ -596,6 +598,7 @@ export const Timeline: React.FC<TimelineProps> = ({
           <div style={{ width: canvasWidth, position: "relative", minHeight: "100%" }}>
             {/* Time Ruler */}
             <div
+              data-agent-target="timeline-ruler"
               onMouseDown={handleRulerMouseDown}
               style={{
                 height: RULER_HEIGHT,
@@ -665,6 +668,7 @@ export const Timeline: React.FC<TimelineProps> = ({
 
             {/* CC Caption Track Lane */}
             <div
+              data-agent-target="timeline-track:CC"
               style={{
                 height: CAPTION_ROW_HEIGHT,
                 borderBottom: "1px solid #1e293b",
@@ -725,6 +729,8 @@ export const Timeline: React.FC<TimelineProps> = ({
               return (
                 <div
                   key={tr.id}
+                  data-agent-target={`timeline-track:${tr.name}`}
+                  data-track-id={tr.id}
                   onDragOver={(e) => {
                     e.preventDefault();
                     e.dataTransfer.dropEffect = "copy";
@@ -842,6 +848,7 @@ export const Timeline: React.FC<TimelineProps> = ({
                     return (
                       <div
                         key={c.id}
+                        data-agent-target={`timeline-clip:${c.id}`}
                         onClick={(e) => {
                           e.stopPropagation();
                           onSelectCaption(null);

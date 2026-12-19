@@ -606,3 +606,38 @@ export function buildCssFilterFromGrade(
   if (Math.abs(hue) > 0.2) parts.push(`hue-rotate(${hue.toFixed(1)}deg)`);
   return parts.length > 0 ? parts.join(" ") : "none";
 }
+
+export interface AgentCursorPayload {
+  agentId: string;
+  agentName: string;
+  color: string;
+  action: string;
+  targetKind: string;
+  targetId?: string | null;
+  timeSec?: number | null;
+  normX?: number | null;
+  normY?: number | null;
+  click: boolean;
+  dragging: boolean;
+  selectClipId?: string | null;
+  inspectorTab?: string | null;
+  ttlMs: number;
+}
+
+export interface LiveAgentCursor {
+  agentId: string;
+  agentName: string;
+  color: string;
+  action: string;
+  x: number;
+  y: number;
+  prevX: number;
+  prevY: number;
+  tetherUntil: number;
+  clickSeq: number;
+  dragging: boolean;
+  highlightRect: { left: number; top: number; width: number; height: number } | null;
+  highlightUntil: number;
+  expiresAt: number;
+  updatedAt: number;
+}

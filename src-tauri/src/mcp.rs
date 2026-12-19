@@ -17,6 +17,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use base64::Engine;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::Path;
 use std::sync::Arc;
@@ -26,6 +27,25 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt, SeekFrom};
 use tokio::sync::Mutex;
 use tower_http::cors::{Any, CorsLayer};
 use uuid::Uuid;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentCursorPayload {
+    pub agent_id: String,
+    pub agent_name: String,
+    pub color: String,
+    pub action: String,
+    pub target_kind: String,
+    pub target_id: Option<String>,
+    pub time_sec: Option<f64>,
+    pub norm_x: Option<f64>,
+    pub norm_y: Option<f64>,
+    pub click: bool,
+    pub dragging: bool,
+    pub select_clip_id: Option<String>,
+    pub inspector_tab: Option<String>,
+    pub ttl_ms: u64,
+}
 
 #[derive(Clone)]
 pub struct SharedState {
@@ -46,6 +66,18 @@ impl SharedState {
                 "playback-command",
                 json!({ "action": action, "time": time }),
             );
+        }
+    }
+
+    pub fn emit_agent_cursor(&self, cursor: &AgentCursorPayload) {
+        if let Some(ref handle) = self.app_handle {
+            let _ = handle.emit("agent-cursor", cursor);
+        }
+    }
+
+    pub fn emit_clear_agent_cursors(&self, agent_id: Option<&str>) {
+        if let Some(ref handle) = self.app_handle {
+            let _ = handle.emit("agent-cursor-clear", json!({ "agentId": agent_id }));
         }
     }
 }
@@ -73,8 +105,10 @@ async fn health_handler(State(state): State<SharedState>) -> impl IntoResponse {
     Json(json!({
         "ok": true,
         "name": "CutRoom",
-        "version": "0.3.0",
+        "version": "0.5.0",
         "runtime": store.runtime,
+        "tools": mcp_tool_definitions().len(),
+        "agentCursors": true,
         "voices": store.voices.len(),
         "fonts": store.fonts.len(),
         "sfx": sfx_catalog().len(),
@@ -283,7 +317,7 @@ fn check_loopback_headers(headers: &HeaderMap) -> bool {
     true
 }
 
-const MCP_INSTRUCTIONS: &str = "CutRoom is a lightweight native Windows video editor with NVENC hardware export. \
+const MCP_INSTRUCTIONS: &str = "CutRoom is a lightweight native Windows video editor with NVENC hardware export and live Multi-Agent Swarm Cursors. \
 Times are in seconds. Video tracks are V1, V2, ... (higher tracks overlay lower ones for Picture-in-Picture & titles) \
 and audio tracks are A1, A2, .... Key capabilities: \
 1) Transitions (26 real FFmpeg xfade presets): call list_transitions + set_transition on clips (dissolve, fadeWhite, wipe, slideLeft, circleOpen, radial, zoomIn, pixelize, hBlur, squeezeH, hlSlice, etc.). \
@@ -291,6 +325,7 @@ and audio tracks are A1, A2, .... Key capabilities: \
 3) Open-Source SFX Library (20 CC0 procedural studio WAVs): call list_sfx + add_sfx (whoosh_fast, riser_cinematic, boom_impact, pop_bubble, click_mouse, ding_bell, sparkle_magic, etc.). \
 4) Fonts (SIL OFL Chinese/English + system fonts): call list_fonts, then pass font_id to set_title_style or set_captions. \
 5) Voiceover & Audio Ducking: list_voices + generate_voiceover, set_track_ducking, detect_silences + remove_range. \
+6) Live Multi-Agent Cursors: every MCP call renders a live colored virtual AI cursor in the UI (pass optional `_agent: { id, name, color }` in arguments or `X-CutRoom-Agent-Id/Name/Color` HTTP headers to identify parallel agents, or call `agent_cursor` / `clear_agent_cursors` directly). \
 Every edit creates an undo step (use history undo/redo).";
 
 fn tool_def(
@@ -768,6 +803,38 @@ pub fn mcp_tool_definitions() -> Vec<Value> {
             &[],
             true,
         ),
+        tool_def(
+            "agent_cursor",
+            "Displays or animates one or more live multiplayer AI cursors on the CutRoom canvas (supports single cursor fields or a `cursors` array for parallel multi-agent choreography).",
+            json!({
+                "agent_id": { "type": "string", "description": "Unique agent cursor ID (e.g. 'director', 'colorist', 'audio', 'caption', 'scout')" },
+                "agent_name": { "type": "string", "description": "Display label next to the cursor" },
+                "color": { "type": "string", "description": "Hex accent color (e.g. '#38BDF8', '#C084FC', '#34D399', '#F59E0B')" },
+                "action": { "type": "string", "description": "Live action status badge text" },
+                "target_kind": { "type": "string", "description": "DOM anchor: media-bin | media-item | viewport | timeline-ruler | timeline-track | timeline-clip | timeline-caption | inspector-wheels | inspector-grade | inspector-fx | inspector-voice | inspector-mcp | btn-export | custom" },
+                "target_id": { "type": "string", "description": "Optional clip_id, asset_id, or track name ('V1','V2','A1','A2','CC')" },
+                "time_sec": { "type": "number", "description": "Optional timeline timestamp in seconds" },
+                "norm_x": { "type": "number", "description": "Optional normalized 0..1 X position" },
+                "norm_y": { "type": "number", "description": "Optional normalized 0..1 Y position" },
+                "click": { "type": "boolean", "description": "Trigger click ripple animation" },
+                "dragging": { "type": "boolean", "description": "Show active drag/tether trail" },
+                "select_clip_id": { "type": "string", "description": "Optionally focus/select a clip in the Inspector" },
+                "inspector_tab": { "type": "string", "description": "Optional right inspector tab: inspector | fx | voice | mcp" },
+                "ttl_ms": { "type": "integer", "description": "Auto-fade duration in ms (default 6500)" },
+                "cursors": { "type": "array", "items": { "type": "object" }, "description": "Batch list of cursor payloads to animate simultaneously" }
+            }),
+            &[],
+            false,
+        ),
+        tool_def(
+            "clear_agent_cursors",
+            "Clears active virtual AI agent cursors from the UI (omit agent_id to clear all).",
+            json!({
+                "agent_id": { "type": "string", "description": "Optional specific agent cursor ID to dismiss" }
+            }),
+            &[],
+            false,
+        ),
     ]
 }
 
@@ -779,6 +846,513 @@ fn parse_animation(s: &str) -> TextAnimation {
         "slideLeft" | "slide_left" => TextAnimation::SlideLeft,
         "typewriter" => TextAnimation::Typewriter,
         _ => TextAnimation::None,
+    }
+}
+
+fn default_agent_persona(tool_name: &str) -> (&'static str, &'static str, &'static str) {
+    match tool_name {
+        "import_media" | "list_media" | "look_at_media" | "note_media" => {
+            ("scout", "Scout · 素材库", "#818CF8")
+        }
+        "set_grade" | "set_motion" | "set_transition" | "add_zoom" | "remove_zoom"
+        | "set_transform" | "set_mask" | "get_frame" | "list_looks" | "list_transitions"
+        | "list_motions" => ("colorist", "Color · 调色运镜", "#C084FC"),
+        "generate_voiceover" | "add_sfx" | "set_audio" | "set_track_ducking"
+        | "detect_silences" | "list_voices" | "list_sfx" => ("audio", "Audio · 配音音效", "#34D399"),
+        "add_title" | "set_title_style" | "set_captions" | "import_srt" | "list_fonts" => {
+            ("caption", "Caption · 字幕排版", "#F59E0B")
+        }
+        "export" | "export_status" => ("render", "Render · NVENC", "#FB7185"),
+        _ => ("director", "Director · 剪辑", "#38BDF8"),
+    }
+}
+
+fn resolve_agent_identity(
+    tool_name: &str,
+    headers: &HeaderMap,
+    args: &Value,
+) -> (String, String, String) {
+    let (def_id, def_name, def_color) = default_agent_persona(tool_name);
+    let agent_obj = args.get("_agent");
+
+    let header_str = |k: &str| {
+        headers
+            .get(k)
+            .and_then(|v| v.to_str().ok())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+    };
+
+    let id = agent_obj
+        .and_then(|a| a.get("id"))
+        .and_then(|v| v.as_str())
+        .or_else(|| args.get("agent_id").and_then(|v| v.as_str()))
+        .map(String::from)
+        .or_else(|| header_str("x-cutroom-agent-id"))
+        .unwrap_or_else(|| def_id.to_string());
+
+    let name = agent_obj
+        .and_then(|a| a.get("name"))
+        .and_then(|v| v.as_str())
+        .or_else(|| args.get("agent_name").and_then(|v| v.as_str()))
+        .map(String::from)
+        .or_else(|| header_str("x-cutroom-agent-name"))
+        .unwrap_or_else(|| def_name.to_string());
+
+    let color = agent_obj
+        .and_then(|a| a.get("color"))
+        .and_then(|v| v.as_str())
+        .or_else(|| args.get("agent_color").and_then(|v| v.as_str()))
+        .map(String::from)
+        .or_else(|| header_str("x-cutroom-agent-color"))
+        .unwrap_or_else(|| def_color.to_string());
+
+    (id, name, color)
+}
+
+async fn emit_auto_cursor_for_tool(
+    state: &SharedState,
+    headers: &HeaderMap,
+    tool_name: &str,
+    args: &Value,
+    pre_phase: bool,
+) {
+    if matches!(tool_name, "agent_cursor" | "clear_agent_cursors") {
+        return;
+    }
+
+    let (agent_id, agent_name, color) = resolve_agent_identity(tool_name, headers, args);
+
+    let (clip_meta, playhead, last_asset_id) = {
+        let store = state.store.lock().await;
+        let cid = args
+            .get("clip_id")
+            .and_then(|v| v.as_str())
+            .or_else(|| {
+                args.get("clip_ids")
+                    .and_then(|v| v.as_array())
+                    .and_then(|arr| arr.first())
+                    .and_then(|v| v.as_str())
+            });
+        let cmeta = cid.and_then(|id| {
+            store.project.clips.iter().find(|c| c.id == id).map(|c| {
+                let tname = store
+                    .project
+                    .tracks
+                    .iter()
+                    .find(|t| t.id == c.track_id)
+                    .map(|t| t.name.clone())
+                    .unwrap_or_else(|| "V1".to_string());
+                (c.id.clone(), tname, c.start + c.duration * 0.5, c.name.clone())
+            })
+        });
+        let last_aid = store.project.assets.last().map(|a| a.id.clone());
+        (cmeta, store.playhead, last_aid)
+    };
+
+    let (action, target_kind, target_id, time_sec, norm_x, norm_y, select_clip_id, inspector_tab) =
+        match tool_name {
+            "import_media" => {
+                let cnt = args["paths"].as_array().map(|a| a.len()).unwrap_or(1);
+                let act = if pre_phase {
+                    format!("📥 正在索引 {cnt} 个素材...")
+                } else {
+                    format!("+ 已导入 {cnt} 个素材")
+                };
+                (
+                    act,
+                    if pre_phase || last_asset_id.is_none() {
+                        "media-bin".to_string()
+                    } else {
+                        "media-item".to_string()
+                    },
+                    if pre_phase { None } else { last_asset_id },
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+            }
+            "list_media" | "look_at_media" | "note_media" => {
+                let aid = args["asset_id"].as_str().map(String::from);
+                (
+                    if tool_name == "look_at_media" {
+                        "👁 分析视频关键帧".to_string()
+                    } else {
+                        "🔎 检索媒体库素材".to_string()
+                    },
+                    if aid.is_some() {
+                        "media-item".to_string()
+                    } else {
+                        "media-bin".to_string()
+                    },
+                    aid,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+            }
+            "add_clip" => {
+                let tr = args["track"].as_str().unwrap_or("V1").to_string();
+                let st = args["start"].as_f64().unwrap_or(playhead);
+                (
+                    format!("＋ 铺入轨道 {tr} @ {st:.1}s"),
+                    "timeline-track".to_string(),
+                    Some(tr),
+                    Some(st + 1.2),
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+            }
+            "move_clip" | "trim_clip" | "split_clip" | "set_speed" => {
+                let act = match tool_name {
+                    "split_clip" => format!(
+                        "✂ 分割片段 @ {:.1}s",
+                        args["at"].as_f64().unwrap_or(playhead)
+                    ),
+                    "trim_clip" => "↔ 精修片段入出点".to_string(),
+                    "set_speed" => format!(
+                        "⚡ 变速 {:.2}x",
+                        args["speed"].as_f64().unwrap_or(1.0)
+                    ),
+                    _ => "⇄ 调整时间线位置".to_string(),
+                };
+                if let Some((cid, _tname, mid, _)) = clip_meta {
+                    (
+                        act,
+                        "timeline-clip".to_string(),
+                        Some(cid.clone()),
+                        Some(args["at"].as_f64().or_else(|| args["start"].as_f64()).unwrap_or(mid)),
+                        None,
+                        None,
+                        Some(cid),
+                        None,
+                    )
+                } else {
+                    (
+                        act,
+                        "timeline-track".to_string(),
+                        Some("V1".to_string()),
+                        Some(playhead),
+                        None,
+                        None,
+                        None,
+                        None,
+                    )
+                }
+            }
+            "delete_clips" | "remove_range" => (
+                "⌫ 清理多余片段".to_string(),
+                "timeline-track".to_string(),
+                Some("V1".to_string()),
+                Some(args["start"].as_f64().unwrap_or(playhead)),
+                None,
+                None,
+                None,
+                None,
+            ),
+            "set_grade" => {
+                let look = args["look"].as_str().unwrap_or("自定义调色");
+                let sel = clip_meta.as_ref().map(|(id, _, _, _)| id.clone());
+                (
+                    format!("🎨 电影调色 · {look}"),
+                    "inspector-wheels".to_string(),
+                    None,
+                    None,
+                    None,
+                    None,
+                    sel,
+                    Some("inspector".to_string()),
+                )
+            }
+            "set_motion" => {
+                let preset = args["preset"].as_str().unwrap_or("kenBurnsIn");
+                let sel = clip_meta.as_ref().map(|(id, _, _, _)| id.clone());
+                let mid = clip_meta.as_ref().map(|(_, _, m, _)| *m);
+                (
+                    format!("🎥 套用运镜 · {preset}"),
+                    if sel.is_some() {
+                        "timeline-clip".to_string()
+                    } else {
+                        "viewport".to_string()
+                    },
+                    sel.clone(),
+                    mid,
+                    None,
+                    None,
+                    sel,
+                    None,
+                )
+            }
+            "set_transition" => {
+                let kind = args["kind"].as_str().unwrap_or("dissolve");
+                let sel = clip_meta.as_ref().map(|(id, _, _, _)| id.clone());
+                let mid = clip_meta.as_ref().map(|(_, _, m, _)| *m);
+                (
+                    format!("✦ xfade 转场 · {kind}"),
+                    if sel.is_some() {
+                        "timeline-clip".to_string()
+                    } else {
+                        "timeline-track".to_string()
+                    },
+                    sel.clone().or_else(|| Some("V1".to_string())),
+                    mid,
+                    None,
+                    None,
+                    sel,
+                    None,
+                )
+            }
+            "add_zoom" | "set_transform" | "set_mask" => {
+                let fx = args["focus_x"].as_f64().unwrap_or(0.5);
+                let fy = args["focus_y"].as_f64().unwrap_or(0.5);
+                let sel = clip_meta.as_ref().map(|(id, _, _, _)| id.clone());
+                let act = if tool_name == "add_zoom" {
+                    format!("🔍 聚焦推拉 {:.1}x", args["scale"].as_f64().unwrap_or(1.5))
+                } else if tool_name == "set_mask" {
+                    "◯ 画中画遮罩".to_string()
+                } else {
+                    "⤢ 画面构图缩放".to_string()
+                };
+                (
+                    act,
+                    "viewport".to_string(),
+                    None,
+                    None,
+                    Some(fx),
+                    Some(fy),
+                    sel,
+                    None,
+                )
+            }
+            "generate_voiceover" => {
+                let st = args["start"].as_f64().unwrap_or(playhead);
+                let tr = args["track"].as_str().unwrap_or("A1").to_string();
+                let act = if pre_phase {
+                    "🎙️ 正在合成 TTS 配音...".to_string()
+                } else {
+                    format!("🎙️ TTS 配音落轨 {tr}")
+                };
+                (
+                    act,
+                    "timeline-track".to_string(),
+                    Some(tr),
+                    Some(st + 1.0),
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+            }
+            "add_sfx" => {
+                let sfx = args["sfx_id"].as_str().unwrap_or("sfx");
+                let st = args["start"].as_f64().unwrap_or(playhead);
+                let tr = args["track"].as_str().unwrap_or("A2").to_string();
+                (
+                    format!("🔊 铺设音效 · {sfx}"),
+                    "timeline-track".to_string(),
+                    Some(tr),
+                    Some(st),
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+            }
+            "set_audio" | "set_track_ducking" | "detect_silences" => {
+                let act = match tool_name {
+                    "set_track_ducking" => "🎚️ BGM 侧链自动闪避".to_string(),
+                    "detect_silences" => "🔇 检测静音气口".to_string(),
+                    _ => "🎚️ 混音音量淡入淡出".to_string(),
+                };
+                (
+                    act,
+                    "timeline-track".to_string(),
+                    Some("A2".to_string()),
+                    Some(playhead),
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+            }
+            "add_title" | "set_title_style" => {
+                let raw_t = args["text"].as_str().unwrap_or("突出标题");
+                let short: String = raw_t.chars().take(12).collect();
+                let st = args["start"].as_f64().unwrap_or(playhead);
+                let sel = clip_meta.as_ref().map(|(id, _, _, _)| id.clone());
+                let x = args["x"].as_f64();
+                let y = args["y"].as_f64();
+                if tool_name == "set_title_style" && (x.is_some() || y.is_some()) {
+                    (
+                        format!("✨ 排版样式 · {short}"),
+                        "viewport".to_string(),
+                        None,
+                        None,
+                        Some(x.unwrap_or(0.5)),
+                        Some(y.unwrap_or(0.5)),
+                        sel,
+                        None,
+                    )
+                } else {
+                    (
+                        format!("Aa 醒目标题 · {short}"),
+                        "timeline-track".to_string(),
+                        Some(args["track"].as_str().unwrap_or("V2").to_string()),
+                        Some(st + 1.0),
+                        None,
+                        None,
+                        sel,
+                        None,
+                    )
+                }
+            }
+            "set_captions" | "import_srt" => {
+                let cnt = args["captions"].as_array().map(|a| a.len()).unwrap_or(0);
+                let act = if cnt > 0 {
+                    format!("CC 同步 {cnt} 条双语/中文字幕")
+                } else {
+                    "CC 样式与字幕轨同步".to_string()
+                };
+                (
+                    act,
+                    "timeline-track".to_string(),
+                    Some("CC".to_string()),
+                    Some(playhead + 1.5),
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+            }
+            "playback" => {
+                let t = args["time"].as_f64().unwrap_or(playhead);
+                (
+                    format!("▶ 定位播放头 {t:.1}s"),
+                    "timeline-ruler".to_string(),
+                    None,
+                    Some(t),
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+            }
+            "set_marker" => {
+                let t = args["time"].as_f64().unwrap_or(playhead);
+                let lbl = args["label"].as_str().unwrap_or("Marker");
+                (
+                    format!("⚑ 章节标记 · {lbl}"),
+                    "timeline-ruler".to_string(),
+                    None,
+                    Some(t),
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+            }
+            "export" | "export_status" => (
+                if tool_name == "export" {
+                    "🚀 启动 NVENC 硬件导出".to_string()
+                } else {
+                    "⏳ 监测 NVENC 导出进度".to_string()
+                },
+                "btn-export".to_string(),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+            ),
+            "get_frame" => (
+                "👁 视觉抽帧质检".to_string(),
+                "viewport".to_string(),
+                None,
+                None,
+                Some(0.52),
+                Some(0.46),
+                None,
+                None,
+            ),
+            _ => (
+                format!("⚡ {tool_name}"),
+                "viewport".to_string(),
+                None,
+                None,
+                Some(0.5),
+                Some(0.5),
+                None,
+                None,
+            ),
+        };
+
+    state.emit_agent_cursor(&AgentCursorPayload {
+        agent_id,
+        agent_name,
+        color,
+        action,
+        target_kind,
+        target_id,
+        time_sec,
+        norm_x,
+        norm_y,
+        click: !pre_phase,
+        dragging: pre_phase,
+        select_clip_id,
+        inspector_tab,
+        ttl_ms: 7000,
+    });
+}
+
+fn parse_cursor_payload(v: &Value) -> AgentCursorPayload {
+    AgentCursorPayload {
+        agent_id: v["agent_id"]
+            .as_str()
+            .or_else(|| v["agentId"].as_str())
+            .unwrap_or("director")
+            .to_string(),
+        agent_name: v["agent_name"]
+            .as_str()
+            .or_else(|| v["agentName"].as_str())
+            .unwrap_or("AI Agent")
+            .to_string(),
+        color: v["color"].as_str().unwrap_or("#38BDF8").to_string(),
+        action: v["action"].as_str().unwrap_or("协同编辑中").to_string(),
+        target_kind: v["target_kind"]
+            .as_str()
+            .or_else(|| v["targetKind"].as_str())
+            .unwrap_or("viewport")
+            .to_string(),
+        target_id: v["target_id"]
+            .as_str()
+            .or_else(|| v["targetId"].as_str())
+            .map(String::from),
+        time_sec: v["time_sec"].as_f64().or_else(|| v["timeSec"].as_f64()),
+        norm_x: v["norm_x"].as_f64().or_else(|| v["normX"].as_f64()),
+        norm_y: v["norm_y"].as_f64().or_else(|| v["normY"].as_f64()),
+        click: v["click"].as_bool().unwrap_or(true),
+        dragging: v["dragging"].as_bool().unwrap_or(false),
+        select_clip_id: v["select_clip_id"]
+            .as_str()
+            .or_else(|| v["selectClipId"].as_str())
+            .map(String::from),
+        inspector_tab: v["inspector_tab"]
+            .as_str()
+            .or_else(|| v["inspectorTab"].as_str())
+            .map(String::from),
+        ttl_ms: v["ttl_ms"]
+            .as_u64()
+            .or_else(|| v["ttlMs"].as_u64())
+            .unwrap_or(6500)
+            .clamp(800, 30000),
     }
 }
 
@@ -806,7 +1380,7 @@ async fn mcp_handler(
         "initialize" => Ok(json!({
             "protocolVersion": "2025-03-26",
             "capabilities": { "tools": { "listChanged": false } },
-            "serverInfo": { "name": "CutRoom", "version": "0.3.0" },
+            "serverInfo": { "name": "CutRoom", "version": "0.5.0" },
             "instructions": MCP_INSTRUCTIONS
         })),
         "ping" => Ok(json!({})),
@@ -817,8 +1391,17 @@ async fn mcp_handler(
                 .and_then(|v| v.as_str())
                 .unwrap_or_default();
             let args = params.get("arguments").cloned().unwrap_or(json!({}));
-            match execute_mcp_tool(&state, name, args).await {
-                Ok(content) => Ok(json!({ "content": content, "isError": false })),
+            if matches!(
+                name,
+                "import_media" | "generate_voiceover" | "export" | "detect_silences"
+            ) {
+                emit_auto_cursor_for_tool(&state, &headers, name, &args, true).await;
+            }
+            match execute_mcp_tool(&state, name, args.clone()).await {
+                Ok(content) => {
+                    emit_auto_cursor_for_tool(&state, &headers, name, &args, false).await;
+                    Ok(json!({ "content": content, "isError": false }))
+                }
                 Err(err) => {
                     {
                         let mut store = state.store.lock().await;
@@ -1871,6 +2454,28 @@ async fn execute_mcp_tool(
                 let jobs: Vec<&ExportJobStatus> = store.export_jobs.values().collect();
                 Ok(text_content(json!(jobs)))
             }
+        }
+        "agent_cursor" => {
+            let mut emitted = 0usize;
+            if let Some(arr) = args["cursors"].as_array() {
+                for item in arr {
+                    let payload = parse_cursor_payload(item);
+                    state.emit_agent_cursor(&payload);
+                    emitted += 1;
+                }
+            } else {
+                let payload = parse_cursor_payload(&args);
+                state.emit_agent_cursor(&payload);
+                emitted = 1;
+            }
+            Ok(text_content(json!({ "ok": true, "emitted": emitted })))
+        }
+        "clear_agent_cursors" => {
+            let aid = args["agent_id"]
+                .as_str()
+                .or_else(|| args["agentId"].as_str());
+            state.emit_clear_agent_cursors(aid);
+            Ok(text_content(json!({ "ok": true, "cleared": aid.unwrap_or("all") })))
         }
         _ => Err(format!("Unknown MCP tool: {name}")),
     }

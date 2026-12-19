@@ -27,14 +27,15 @@
 | Transitions & Motion | Metal Shaders | **26 native FFmpeg `xfade` zero-drift transitions + 15 camera motion presets + smooth `Zoom Move` keyframes** |
 | Voice, SFX & Mixing | CoreAudio / AVAudioEngine | **Offline Windows 11 TTS + OpenAI-compatible TTS + 20 pure-Rust CC0 DSP SFX + `sidechaincompress` auto-ducking** |
 | Subtitles & Fonts | CoreText | **Dedicated `CC` subtitle track + `.srt` import + `libass` burn-in + 8 SIL OFL commercial-free fonts & 13 system fonts** |
-| AI Agent Control | Local HTTP MCP | **Built-in Axum MCP (`http://127.0.0.1:47920/mcp`, 42 tools + Stdio bridge)** |
+| AI Agent Control | Local HTTP MCP | **Built-in Axum MCP (`http://127.0.0.1:47920/mcp`, 44 tools + Stdio bridge + Live Multi-Agent Swarm Cursors)** |
 
 ---
 
-## 2. Obsidian Darkroom UI Redesign
+## 2. Obsidian Darkroom UI & Live Multi-Agent Cursors
 
-Even though CutRoom can be driven end-to-end by AI agents via MCP, humans still need a sharp, distraction-free workspace for review, trimming, and color grading. Version `v0.4.0` introduces our **Obsidian Darkroom UI** inspired by Editroom and DaVinci Resolve (see full breakdown in [`docs/FRONTEND_UI.md`](docs/FRONTEND_UI.md)):
+Even though CutRoom can be driven end-to-end by AI agents via MCP, humans still need a sharp, distraction-free workspace for review, trimming, color grading, and **watching AI collaborators work in real time**. Version `v0.5.0` pairs our **Obsidian Darkroom UI** with **Live Multi-Agent Swarm Cursors** (see [`docs/FRONTEND_UI.md`](docs/FRONTEND_UI.md)):
 
+- **Live Multi-Agent Swarm Cursors (`v0.5.0`)**: Just like Figma multiplayer — when AI agents call CutRoom over MCP (individually or in parallel), up to 5 color-coded specialist AI cursors (**Scout · Media**, **Director · Timeline**, **Color · Grade & Motion**, **Audio · Voice & SFX**, **Caption · Typography**, **Render · NVENC**) glide simultaneously across the `MEDIA` bin, exact timeline timestamps, preview focus points, 3-wheel Color Grader, and `Export` button with click ripples, subtle target halos, curved motion tethers, and live action badges. Your real mouse keeps working uninterrupted (`pointer-events: none`), and you can click **`Multi-Cursor`** in the top bar (or inside the `MCP` panel) to preview a 5-agent swarm demo or toggle cursors on/off.
 - **Pure Obsidian Monochrome Chrome**: Cinema-black `#050506` preview stage, matte `#101013` panels, ultra-fine hairline borders, and restrained pure-white primary anchors (circular Play button, `Export` pill, and `✦ Magic MCP` toggle).
 - **Interactive 3-Wheel Color Grader (`Shadows` / `Midtones` / `Highlights`)**: Built directly into the clip Inspector alongside thin-rail white-thumb sliders for Exposure, Contrast, Saturation, Temperature, and Tint (double-click any wheel to reset).
 - **Filmstrip Timeline & Pro Visual Envelopes**:
@@ -68,7 +69,7 @@ Every script needed to build from scratch, fetch free commercial fonts, bridge M
 - **20 Royalty-Free Studio SFX (CC0 / MIT)**: Synthesized on demand in pure Rust DSP at 48 kHz stereo WAV (zero binary bloat, zero copyright risk) — whooshes, risers, booms, reverse cymbals, pops, mouse clicks, mechanical typing, camera shutter, glitch zap, bells, chimes, sparkles, countdown ticks, vinyl scratch, and applause — with 1-click audition and smart track placement.
 - **21 Open-Source & System Fonts**: 8 SIL OFL 1.1 fonts + 13 curated system fonts with live `@font-face` preview, `drawtext` title rendering, and `libass` subtitle burn-in. Drop any `.ttf`/`.otf` into `%LOCALAPPDATA%\CutRoom\fonts` and click refresh.
 - **Built-in Voiceover, Subtitles, Silence Cutter & Auto-Ducking**: Offline Windows 11 TTS + OpenAI-compatible TTS endpoint support (CosyVoice, Kokoro, FishSpeech, OpenAI), `.srt` import, animated ASS subtitles, 1-click silence detection/removal, and broadcast `sidechaincompress` BGM auto-ducking.
-- **42 Built-in AI Agent MCP Tools**: Let Claude Code, Antigravity, Cursor, Codex, or custom scripts inspect frames, cut clips, apply motions/transitions, drop SFX, generate voiceovers, style fonts/captions, and trigger NVENC export — with full `Ctrl+Z` undo safety.
+- **44 Built-in AI Agent MCP Tools + Multi-Cursor Swarm Presence**: Let Claude Code, Antigravity, Cursor, Codex, or parallel multi-agent swarms inspect frames, cut clips, apply motions/transitions, drop SFX, generate voiceovers, style fonts/captions, animate synchronized multi-agent cursors (`agent_cursor`), and trigger NVENC export — with full `Ctrl+Z` undo safety.
 
 ---
 
@@ -76,7 +77,7 @@ Every script needed to build from scratch, fetch free commercial fonts, bridge M
 
 ### Option 1: Download the Portable Release (Recommended)
 
-1. **Download**: Open [**GitHub Releases**](https://github.com/lftonight/CutRoom/releases) and download `CutRoom-v0.4.0-windows-x64.zip` (or standalone `cutroom.exe`) and unzip anywhere.
+1. **Download**: Open [**GitHub Releases**](https://github.com/lftonight/CutRoom/releases) and download `CutRoom-v0.5.0-windows-x64.zip` (or standalone `cutroom.exe`) and unzip anywhere.
 2. **Install FFmpeg** (used for media probing, waveforms, and hardware export):
    ```powershell
    winget install Gyan.FFmpeg
@@ -103,7 +104,7 @@ Every script needed to build from scratch, fetch free commercial fonts, bridge M
 
 ---
 
-### Option 2: Connect AI Agents via MCP (42 Tools)
+### Option 2: Connect AI Agents via MCP (44 Tools + Multi-Cursor Swarm)
 
 Whenever CutRoom is running, it serves MCP locally at `http://127.0.0.1:47920/mcp` (loopback-only). Click **`✦ Magic MCP`** in the top-right bar to copy the config or watch live AI edit logs.
 

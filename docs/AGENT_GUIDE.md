@@ -1,4 +1,4 @@
-# CutRoom AI Agent Automation Guide (42 MCP Tools)
+# CutRoom AI Agent Automation Guide (44 MCP Tools + Multi-Cursor Swarm)
 
 **English** | [简体中文](AGENT_GUIDE.zh-CN.md)
 
@@ -122,7 +122,7 @@ def cutroom(tool_name: str, args: dict | None = None):
 
 ---
 
-## 4. Complete 42-Tool Reference
+## 4. Complete 44-Tool Reference
 
 > All timestamps are in **seconds**. Video tracks are `V1, V2, V3...` (higher overlays lower); audio tracks are `A1, A2, A3...`; subtitles live on the `CC` track. Every mutation pushes an undo step (`history(action="undo")`).
 
@@ -181,6 +181,11 @@ def cutroom(tool_name: str, args: dict | None = None):
 ### Hardware Export (2)
 - `export(output_path, shape?, height?, codec?, quality?, loudness_lufs?, range_only?, burn_captions?)` — Start background NVENC/QSV/x264 export
 - `export_status(job_id?)` — Poll progress (`0.0..1.0`) until `state == "done"`
+
+### Live Multi-Agent Swarm Cursors (2)
+- `agent_cursor(agent_id?, agent_name?, color?, action?, target_kind?, target_id?, time_sec?, norm_x?, norm_y?, click?, dragging?, select_clip_id?, inspector_tab?, ttl_ms?, cursors?)` — Animate one or a batch of live virtual AI cursors across CutRoom panels & exact timeline timestamps
+- `clear_agent_cursors(agent_id?)` — Dismiss one or all active AI cursors
+- **Auto-presence on every tool**: Every MCP call automatically shows a specialist cursor; pass `_agent: { id, name, color }` in `arguments` or `X-CutRoom-Agent-Id` / `X-CutRoom-Agent-Name` / `X-CutRoom-Agent-Color` HTTP headers to distinguish parallel swarm workers.
 
 ---
 

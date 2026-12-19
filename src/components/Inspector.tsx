@@ -103,6 +103,10 @@ interface InspectorProps {
   onGenerateVoiceover: (req: TtsRequest) => Promise<void>;
   onSetSequence: (width: number, height: number, fps: number, name: string) => void;
   onSeek: (t: number) => void;
+  agentCursorsEnabled?: boolean;
+  activeAgentCount?: number;
+  onToggleAgentCursors?: () => void;
+  onRunSwarmDemo?: () => void;
 }
 
 const ANIM_OPTIONS: Array<{ v: TextAnimation; l: string }> = [
@@ -221,6 +225,10 @@ export const Inspector: React.FC<InspectorProps> = ({
   onGenerateVoiceover,
   onSetSequence,
   onSeek,
+  agentCursorsEnabled = true,
+  activeAgentCount = 0,
+  onToggleAgentCursors,
+  onRunSwarmDemo,
 }) => {
   const tab = activeTab;
   const setTab = onTabChange;
@@ -370,7 +378,7 @@ export const Inspector: React.FC<InspectorProps> = ({
   };
 
   return (
-    <div className="panel-inspector">
+    <div className="panel-inspector" data-agent-target="inspector">
       <div className="panel-header" style={{ padding: "0 8px" }}>
         <div className="tabs">
           <button
@@ -403,7 +411,7 @@ export const Inspector: React.FC<InspectorProps> = ({
       <div className="panel-body">
         {/* TAB: OPEN-SOURCE FX, CAMERA MOTION, TRANSITIONS & SFX */}
         {tab === "fx" && (
-          <div>
+          <div data-agent-target="inspector-fx">
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 4, marginBottom: 10 }}>
               <button
                 className={`look-chip ${fxSubTab === "motion" ? "active" : ""}`}
@@ -1092,8 +1100,8 @@ export const Inspector: React.FC<InspectorProps> = ({
 
         {/* TAB 3: MCP AGENT CONSOLE */}
         {tab === "mcp" && (
-          <div>
-            <div className="section-title">本地 MCP 协同服务 (Phase 3)</div>
+          <div data-agent-target="inspector-mcp">
+            <div className="section-title">本地 MCP 协同服务 (v0.5.0 · 多智能体)</div>
             <div
               style={{
                 background: "var(--bg-surface)",
@@ -1106,23 +1114,58 @@ export const Inspector: React.FC<InspectorProps> = ({
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6 }}>
                 <span className="pill ok">监听中 · Loopback Only</span>
                 <span className="tabular" style={{ fontSize: 11, color: "var(--text-secondary)" }}>
-                  42 个工具
+                  44 个工具
                 </span>
               </div>
               <div className="tabular" style={{ fontSize: 11.5, color: "#fde68a", wordBreak: "break-all" }}>
                 {runtime.mcpEndpoint}
               </div>
               <p style={{ fontSize: 11, color: "var(--text-secondary)", marginTop: 6, lineHeight: 1.5 }}>
-                AI Agent 现已支持 26 种真 xfade 转场 (`set_transition`)、15 种运镜 (`set_motion`)、20 种开源音效 (`add_sfx`)、{fonts.length} 款免费商用字体 (`list_fonts`)、平滑聚焦放大 (`add_zoom`)、一键配音、BGM 自动闪避与 NVENC 硬件导出。
+                AI Agent 现已支持多智能体多鼠标实时协同可视化 (`agent_cursor`)、26 种真 xfade 转场、15 种运镜、20 种开源音效、{fonts.length} 款免费商用字体、平滑聚焦放大、一键配音、BGM 自动闪避与 NVENC 硬件导出。
               </p>
-              <button
-                className="btn"
-                style={{ width: "100%", justifyContent: "center", marginTop: 8 }}
-                onClick={copyMcpConfig}
-              >
-                {copied ? <Check size={13} color="#22c55e" /> : <Copy size={13} />}
-                <span>{copied ? "已复制 MCP 配置" : "复制 MCP 连接配置"}</span>
-              </button>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, marginTop: 8 }}>
+                <button
+                  className="btn"
+                  style={{ justifyContent: "center" }}
+                  onClick={copyMcpConfig}
+                >
+                  {copied ? <Check size={12} color="#22c55e" /> : <Copy size={12} />}
+                  <span>{copied ? "已复制配置" : "复制 MCP 配置"}</span>
+                </button>
+                {onRunSwarmDemo && (
+                  <button
+                    className="btn btn-primary"
+                    style={{ justifyContent: "center" }}
+                    onClick={onRunSwarmDemo}
+                  >
+                    <Sparkles size={12} />
+                    <span>多鼠标协同演示</span>
+                  </button>
+                )}
+              </div>
+              {onToggleAgentCursors && (
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    marginTop: 8,
+                    paddingTop: 8,
+                    borderTop: "1px solid var(--border)",
+                    fontSize: 11,
+                    color: "var(--text-secondary)",
+                  }}
+                >
+                  <span>多智能体实时光标 ({activeAgentCount} 活跃)</span>
+                  <button
+                    className={`look-chip ${agentCursorsEnabled ? "active" : ""}`}
+                    style={{ padding: "2px 10px" }}
+                    onClick={onToggleAgentCursors}
+                  >
+                    {agentCursorsEnabled ? "已开启" : "已隐藏"}
+                  </button>
+                </div>
+              )}
             </div>
 
             <div className="section-title">实时 AI 剪辑日志 ({mcpLogs.length})</div>
@@ -1364,7 +1407,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                   </button>
                 </div>
 
-                <div className="color-wheels-row">
+                <div className="color-wheels-row" data-agent-target="inspector-wheels">
                   <ColorWheel
                     label="Shadows"
                     nx={grade.temperature / 50}

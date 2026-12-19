@@ -8,6 +8,7 @@ import {
   Film,
   FolderOpen,
   Image as ImageIcon,
+  MousePointer2,
   Music,
   Plus,
   Redo2,
@@ -18,12 +19,14 @@ import {
   Upload,
 } from "lucide-react";
 import {
+  AgentCursorPayload,
   CaptionStyle,
   ClipMask,
   ClipMotion,
   ClipTransform,
   ColorGrade,
   ExportRequest,
+  LiveAgentCursor,
   MediaAsset,
   Snapshot,
   TextStyle,
@@ -37,6 +40,11 @@ import { PreviewPlayer } from "./components/PreviewPlayer";
 import { PendingAssetDrop, Timeline } from "./components/Timeline";
 import { Inspector } from "./components/Inspector";
 import { ExportModal } from "./components/ExportModal";
+import {
+  AgentCursorOverlay,
+  buildMultiCursorSwarmDemoSteps,
+  resolveAgentCursorTarget,
+} from "./components/AgentCursorOverlay";
 
 export default function App() {
   const [snap, setSnap] = useState<Snapshot | null>(null);
@@ -58,10 +66,14 @@ export default function App() {
     y: number;
   } | null>(null);
   const [osDropHover, setOsDropHover] = useState<boolean>(false);
+  const [agentCursorsEnabled, setAgentCursorsEnabled] = useState<boolean>(true);
+  const [agentCursors, setAgentCursors] = useState<LiveAgentCursor[]>([]);
 
   const playheadRef = useRef<number>(0);
   const durationRef = useRef<number>(0);
   const pendingDropRef = useRef<PendingAssetDrop | null>(null);
+  const demoTimersRef = useRef<number[]>([]);
+  const refreshTimerRef = useRef<number | null>(null);
 
   const flash = useCallback((msg: string) => {
     setStatusMsg(msg);
@@ -107,14 +119,98 @@ export default function App() {
     styleEl.textContent = rules;
   }, [snap?.fonts, snap?.runtime.mediaBaseUrl]);
 
+  const applyCursorPayload = useCallback((payload: AgentCursorPayload) => {
+    if (payload.selectClipId) {
+      setSelectedCaptionId(null);
+      setSelectedClipId(payload.selectClipId);
+    }
+    if (
+      payload.inspectorTab === "inspector" ||
+      payload.inspectorTab === "fx" ||
+      payload.inspectorTab === "voice" ||
+      payload.inspectorTab === "mcp"
+    ) {
+      setInspectorTab(payload.inspectorTab);
+    }
+
+    const commit = () => {
+      const resolved = resolveAgentCursorTarget(payload);
+      const now = Date.now();
+      const ttl = Math.max(1000, payload.ttlMs || 6500);
+      setAgentCursors((prev) => {
+        const existing = prev.find((c) => c.agentId === payload.agentId);
+        const nextCursor: LiveAgentCursor = {
+          agentId: payload.agentId,
+          agentName: payload.agentName,
+          color: payload.color || "#38BDF8",
+          action: payload.action || "",
+          x: resolved.x,
+          y: resolved.y,
+          prevX: existing ? existing.x : resolved.x,
+          prevY: existing ? existing.y : resolved.y,
+          tetherUntil: now + 850,
+          clickSeq: payload.click ? (existing ? existing.clickSeq + 1 : 1) : existing?.clickSeq ?? 0,
+          dragging: !!payload.dragging,
+          highlightRect: resolved.highlightRect,
+          highlightUntil: resolved.highlightRect ? now + 1550 : 0,
+          expiresAt: now + ttl,
+          updatedAt: now,
+        };
+        const others = prev.filter((c) => c.agentId !== payload.agentId);
+        return [...others, nextCursor];
+      });
+    };
+
+    // Wait 1 animation frame so freshly added clips/panels exist in DOM before anchoring
+    requestAnimationFrame(commit);
+  }, []);
+
+  const runMultiCursorDemo = useCallback(() => {
+    setAgentCursorsEnabled(true);
+    for (const id of demoTimersRef.current) window.clearTimeout(id);
+    demoTimersRef.current = [];
+    const steps = buildMultiCursorSwarmDemoSteps();
+    for (const step of steps) {
+      const tid = window.setTimeout(() => {
+        for (const c of step.cursors) {
+          applyCursorPayload(c);
+        }
+      }, step.delayMs);
+      demoTimersRef.current.push(tid);
+    }
+    flash("多智能体多鼠标协同演示已启动 (5 Agents)");
+  }, [applyCursorPayload, flash]);
+
+  useEffect(() => {
+    return () => {
+      for (const id of demoTimersRef.current) window.clearTimeout(id);
+    };
+  }, []);
+
+  // Periodic sweep to fade out and prune expired agent cursors
+  useEffect(() => {
+    if (agentCursors.length === 0) return;
+    const iv = window.setInterval(() => {
+      const now = Date.now();
+      setAgentCursors((prev) => prev.filter((c) => c.expiresAt > now));
+    }, 350);
+    return () => window.clearInterval(iv);
+  }, [agentCursors.length]);
+
   useEffect(() => {
     let unlistenProj: (() => void) | undefined;
     let unlistenExp: (() => void) | undefined;
     let unlistenPlay: (() => void) | undefined;
+    let unlistenCursor: (() => void) | undefined;
+    let unlistenCursorClear: (() => void) | undefined;
 
     (async () => {
       unlistenProj = await listen("project-updated", () => {
-        refresh();
+        if (refreshTimerRef.current !== null) return;
+        refreshTimerRef.current = window.setTimeout(() => {
+          refreshTimerRef.current = null;
+          refresh();
+        }, 45);
       });
       unlistenExp = await listen<{ jobId: string; progress: number }>(
         "export-progress",
@@ -136,14 +232,34 @@ export default function App() {
           if (ev.payload.action === "pause") setIsPlaying(false);
         }
       );
+      unlistenCursor = await listen<AgentCursorPayload>("agent-cursor", (ev) => {
+        applyCursorPayload(ev.payload);
+      });
+      unlistenCursorClear = await listen<{ agentId?: string | null }>(
+        "agent-cursor-clear",
+        (ev) => {
+          const aid = ev.payload?.agentId;
+          if (aid) {
+            setAgentCursors((prev) => prev.filter((c) => c.agentId !== aid));
+          } else {
+            setAgentCursors([]);
+          }
+        }
+      );
     })();
 
     return () => {
+      if (refreshTimerRef.current !== null) {
+        window.clearTimeout(refreshTimerRef.current);
+        refreshTimerRef.current = null;
+      }
       unlistenProj?.();
       unlistenExp?.();
       unlistenPlay?.();
+      unlistenCursor?.();
+      unlistenCursorClear?.();
     };
-  }, [refresh]);
+  }, [refresh, applyCursorPayload]);
 
   // Native Windows Explorer drag-and-drop import (videos, audio, images, .srt)
   useEffect(() => {
@@ -586,18 +702,60 @@ export default function App() {
             {snap.runtime.nvencH264 ? "NVENC" : "CPU"}
           </span>
           <button
+            className={`btn-agents-live ${agentCursors.length > 0 ? "has-active" : ""} ${!agentCursorsEnabled ? "is-muted" : ""}`}
+            title={
+              agentCursors.length > 0
+                ? `${agentCursors.length} 个 AI 智能体多鼠标正在协同工作（点击切换显示/隐藏，右键体验演示）`
+                : "多智能体多鼠标协同模式（点击开启演示或切换光标显示）"
+            }
+            onClick={() => {
+              if (agentCursors.length === 0 && agentCursorsEnabled) {
+                runMultiCursorDemo();
+              } else {
+                setAgentCursorsEnabled((v) => !v);
+              }
+            }}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              runMultiCursorDemo();
+            }}
+          >
+            {agentCursors.length > 0 ? (
+              <span className="agent-avatar-stack">
+                {agentCursors.slice(0, 5).map((c) => (
+                  <span
+                    key={c.agentId}
+                    className="agent-avatar-dot"
+                    style={{ background: c.color }}
+                  />
+                ))}
+              </span>
+            ) : (
+              <MousePointer2 size={11} />
+            )}
+            <span className="tabular">
+              {agentCursors.length > 0
+                ? `${agentCursors.length} Agents Live`
+                : agentCursorsEnabled
+                ? "Multi-Cursor"
+                : "Cursors Off"}
+            </span>
+          </button>
+          <button
             className="btn-magic"
-            title={`AI Agent MCP 协同服务 (${snap.runtime.mcpEndpoint} · 42个工具)`}
+            data-agent-target="btn-mcp"
+            title={`AI Agent MCP 协同服务 (${snap.runtime.mcpEndpoint} · 44个工具)`}
             onClick={() => setInspectorTab((t) => (t === "mcp" ? "inspector" : "mcp"))}
           >
             <Sparkles size={11} />
             <span>Magic MCP</span>
             <span className="tabular" style={{ opacity: 0.6, fontSize: 10 }}>
-              42
+              44
             </span>
           </button>
           <button
             className="btn-export"
+            data-agent-target="btn-export"
             onClick={() => {
               setActiveExportJobId(null);
               setExportOpen(true);
@@ -609,7 +767,7 @@ export default function App() {
       </header>
 
       <div className="workspace-upper">
-        <aside className="panel-library">
+        <aside className="panel-library" data-agent-target="media-bin">
           <div className="panel-header">
             <span>MEDIA ({snap.project.assets.length})</span>
             <div style={{ display: "flex", alignItems: "center", gap: 2 }}>
@@ -660,6 +818,7 @@ export default function App() {
                 {filteredAssets.map((asset) => (
                   <div
                     key={asset.id}
+                    data-agent-target={`media-item:${asset.id}`}
                     className="media-card"
                     onMouseDown={(e) => startAssetDrag(e, asset)}
                     onDoubleClick={() => handleAddClip(asset.id)}
@@ -896,6 +1055,10 @@ export default function App() {
             invoke<Snapshot>("set_sequence_cmd", { width, height, fps, name }).then(applySnap)
           }
           onSeek={seek}
+          agentCursorsEnabled={agentCursorsEnabled}
+          activeAgentCount={agentCursors.length}
+          onToggleAgentCursors={() => setAgentCursorsEnabled((v) => !v)}
+          onRunSwarmDemo={runMultiCursorDemo}
         />
       </div>
 
@@ -1057,6 +1220,9 @@ export default function App() {
           <div style={{ fontSize: 15, fontWeight: 600 }}>松开鼠标即可导入视频 / 音频 / 图片 / SRT 字幕</div>
         </div>
       )}
+
+      {/* Live Multi-Agent Multiplayer Cursors Overlay (v0.5.0) */}
+      <AgentCursorOverlay cursors={agentCursors} enabled={agentCursorsEnabled} />
 
       {exportOpen && (
         <ExportModal

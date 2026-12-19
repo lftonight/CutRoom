@@ -473,6 +473,7 @@ export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
         <div
           ref={frameRef}
           className="preview-frame"
+          data-agent-target="viewport"
           onClick={handleStageClick}
           style={{
             aspectRatio: `${project.width} / ${project.height}`,

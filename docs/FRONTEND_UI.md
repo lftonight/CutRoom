@@ -25,7 +25,7 @@ CutRoom's frontend is built with **React 19 + TypeScript + Vite** running inside
 ### 1) Minimal 3-Column Topbar ([`src/App.tsx`](../src/App.tsx))
 - **Left**: Monochrome `C CutRoom` mark + New / Open / Save / Undo / Redo ghost icon buttons.
 - **Center**: Project title (`Tokyo Night Reel`) + muted sequence spec (`1920×1080 · 30fps`) + transient toast pills.
-- **Right**: Minimal `● NVENC` status dot + **`✦ Magic MCP 42`** quick toggle (switches the right panel to the live AI MCP console) + crisp white **`Export`** pill.
+- **Right**: Minimal `● NVENC` status dot + **`Multi-Cursor` / `N Agents Live`** multiplayer avatar pill (toggle live cursors or preview the 5-agent swarm demo) + **`✦ Magic MCP 44`** quick toggle + crisp white **`Export`** pill.
 
 ### 2) Borderless Searchable `MEDIA` Bin ([`src/App.tsx`](../src/App.tsx))
 - Built-in instant **search filter** for large media bins.
@@ -50,3 +50,11 @@ Minimal bottom-underline tabs organize all pro controls cleanly:
 - **Audio Tracks (`A1` / `A2` / ...)**: Obsidian dark clips with continuous **silver-white SVG area waveforms**, dB gain tags, diagonal fade envelopes, and `↓A1` sidechain ducking badges.
 - **Caption Track (`CC`)**: Dedicated dark subtitle lane for instant scrubbing and inline editing.
 - **White Hairline Playhead**: `1.5px` crisp white bar with slim chevron cap and zero-lag ruler scrubbing.
+
+---
+
+## 3. Live Multi-Agent Swarm Cursors (`src/components/AgentCursorOverlay.tsx`)
+
+- **Automatic Specialist Personas**: Every MCP tool call emits a real-time `agent-cursor` event routed by specialty (`Scout · Media`, `Director · Timeline`, `Color · Grade & Motion`, `Audio · Voice & SFX`, `Caption · Typography`, `Render · NVENC`), or customized via `_agent: { id, name, color }` / `X-CutRoom-Agent-*` HTTP headers for true parallel multi-agent swarms.
+- **Exact DOM & Timeline Anchoring**: Cursors glide smoothly via `cubic-bezier(0.22, 1, 0.36, 1)` directly onto exact media cards, timeline clips, exact `timeSec` coordinates on `V1`/`V2`/`A1`/`A2`/`CC`, preview focus coordinates, the 3-wheel Color Grader, and the `Export` button — complete with click ripple bursts, glowing target halos, and fading curved motion tethers.
+- **Non-Blocking & One-Click Demo**: The overlay uses `pointer-events: none` so human editing works simultaneously alongside AI cursors. Click **`Multi-Cursor`** in the topbar or **Preview Swarm Demo** in the `MCP` tab to watch 5 agents collaborate live.
