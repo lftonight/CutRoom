@@ -6,6 +6,20 @@ All notable changes to **CutRoom** are documented in this file.
 
 ---
 
+## [v0.9.0] — 2026-12-20 — Optional Local `whisper.cpp` 1-Click Auto-Subtitles (55 MCP Tools)
+
+### Highlights / 核心升级
+
+- **Optional Local Offline `whisper.cpp` Speech-to-Subtitle Engine** (`src-tauri/src/whisper.rs`, `scripts/download-whisper.ps1`, `src/components/Inspector.tsx`, `src-tauri/src/mcp.rs`)
+  - Keeps standalone `cutroom.exe` ultra-lightweight (~5.0 MB) with zero bundled gigabyte weights.
+  - Added auto-discovery of `whisper-cli.exe` (`CUTROOM_WHISPER`, `%LOCALAPPDATA%\CutRoom\whisper\bin\`, sibling folder, or `PATH`) and GGML models (`*.bin` in `%LOCALAPPDATA%\CutRoom\whisper\models\`, prioritized `turbo > small > base > medium > tiny`).
+  - Added 1-click PowerShell installer [`scripts/download-whisper.ps1`](scripts/download-whisper.ps1) fetching official MIT `ggml-org/whisper.cpp` Windows x64 binary (~8.7 MB) + GGML model with automatic HuggingFace mirror fallback.
+  - Extracts clean 16 kHz mono WAV from any clip slice (or auto-picked speech/video timeline clip) via FFmpeg, runs local `whisper-cli.exe` with Simplified Chinese prompt guidance when `language=zh`, aligns SRT timestamps to clip timeline offsets, and commits captions directly to the `CC` track with undo history.
+  - Added 2 new MCP tools (**55 tools total**): **`whisper_status`** and **`transcribe_captions`** (with live `Caption · Whisper` AI cursor choreography), plus Tauri commands `transcribe_captions_cmd`, `refresh_whisper_cmd`, and `open_whisper_folder`.
+  - Added monochrome darkroom **"Local Whisper.cpp Auto-Subtitle"** panel in the `Voice & CC` inspector tab (EN + 中文) with model/language pickers, replace-existing toggle, 1-click transcribe button, and copyable setup command when not installed.
+
+---
+
 ## [v0.8.0] — 2026-12-20 — Cinema-Lens "C" Brand Identity, Multi-Window Pop-Out & Egolite-Style Agent Control Handoff
 
 ### Highlights / 核心升级

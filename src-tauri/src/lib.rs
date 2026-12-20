@@ -5,12 +5,13 @@ pub mod model;
 pub mod session;
 pub mod sfx;
 pub mod tts;
+pub mod whisper;
 
 use crate::ffmpeg::{detect_runtime, probe_and_index_media};
 use crate::fonts::{custom_fonts_dir, discover_fonts, FontInfo};
 use crate::mcp::{
     build_router, generate_and_place_voiceover, insert_sfx_into_timeline, start_export_job,
-    SharedState,
+    transcribe_into_session, SharedState,
 };
 use crate::model::{
     built_in_looks, format_srt, has_session_autosave, motion_catalog, parse_srt,
@@ -22,6 +23,7 @@ use crate::model::{
 use crate::session::{CliConfig, StudioManager, StudioOverview};
 use crate::sfx::{sfx_catalog, SfxInfo};
 use crate::tts::{detect_silences, list_available_voices};
+use crate::whisper::{detect_whisper, whisper_models_dir, TranscribeRequest, WhisperInfo};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tauri::{Manager, State};
@@ -48,6 +50,7 @@ pub struct Snapshot {
     pub export_jobs: Vec<ExportJobStatus>,
     pub mcp_logs: Vec<McpLogEntry>,
     pub looks: Vec<LookPresetInfo>,
+    pub whisper: WhisperInfo,
     pub has_autosave: bool,
 }
 
@@ -94,6 +97,7 @@ async fn make_snapshot(state: &SharedState) -> Snapshot {
                 grade: g,
             })
             .collect(),
+        whisper: detect_whisper(),
         has_autosave: has_session_autosave(&sid),
     };
     drop(store);
@@ -992,6 +996,35 @@ async fn clear_autosave_cmd(studio: State<'_, StudioManager>) -> Result<(), Stri
 }
 
 #[tauri::command]
+async fn transcribe_captions_cmd(
+    request: TranscribeRequest,
+    studio: State<'_, StudioManager>,
+) -> Result<Snapshot, String> {
+    let (_, state) = studio.active_session().await;
+    transcribe_into_session(&state, request).await?;
+    studio.emit_studio_updated();
+    Ok(make_snapshot(&state).await)
+}
+
+#[tauri::command]
+async fn refresh_whisper_cmd() -> Result<WhisperInfo, String> {
+    Ok(detect_whisper())
+}
+
+#[tauri::command]
+async fn open_whisper_folder() -> Result<(), String> {
+    let dir = whisper_models_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    #[cfg(windows)]
+    {
+        let _ = std::process::Command::new("explorer.exe")
+            .arg(&dir)
+            .spawn();
+    }
+    Ok(())
+}
+
+#[tauri::command]
 async fn open_in_explorer(path: String) -> Result<(), String> {
     #[cfg(windows)]
     {
@@ -1008,7 +1041,7 @@ fn _keep_types(_c: Clip, _t: Track, _m: Marker) {}
 fn write_port_file(port_file: &str, actual_port: u16, headless: bool) {
     let info = json!({
         "ok": true,
-        "version": "0.8.0",
+        "version": "0.9.0",
         "pid": std::process::id(),
         "port": actual_port,
         "headless": headless,
@@ -1194,6 +1227,9 @@ pub fn run() {
             export_srt_cmd,
             restore_autosave_cmd,
             clear_autosave_cmd,
+            transcribe_captions_cmd,
+            refresh_whisper_cmd,
+            open_whisper_folder,
             open_in_explorer,
         ])
         .run(tauri::generate_context!())

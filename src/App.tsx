@@ -42,7 +42,9 @@ import {
   Track,
   TrackKind,
   Transition,
+  TranscribeRequest,
   TtsRequest,
+  WhisperInfo,
   formatDurationShort,
 } from "./types";
 import { PreviewPlayer } from "./components/PreviewPlayer";
@@ -1260,13 +1262,13 @@ export default function App() {
             <button
               className="btn-magic"
               data-agent-target="btn-mcp"
-              title={t.magicMcpTitle(snap.runtime.mcpEndpoint, 53)}
+              title={t.magicMcpTitle(snap.runtime.mcpEndpoint, 55)}
               onClick={() => setInspectorTab((tab) => (tab === "mcp" ? "inspector" : "mcp"))}
             >
               <Sparkles size={11} />
               <span>Magic MCP</span>
               <span className="tabular" style={{ opacity: 0.6, fontSize: 10 }}>
-                53
+                55
               </span>
             </button>
           </div>
@@ -1510,6 +1512,7 @@ export default function App() {
           selectedClip={selectedClip}
           selectedCaption={selectedCaption}
           looks={snap.looks}
+          whisper={snap.whisper}
           mcpLogs={snap.mcpLogs}
           pickingFocus={pickingFocus}
           zoomFocus={zoomFocus}
@@ -1552,6 +1555,26 @@ export default function App() {
           }
           onOpenFontsFolder={() => {
             invoke("open_fonts_folder").catch(() => {});
+          }}
+          onTranscribeCaptions={async (req: TranscribeRequest) => {
+            try {
+              const s = await invoke<Snapshot>("transcribe_captions_cmd", { request: req });
+              applySnap(s);
+              flash(t.flashWhisperDone(s.project.captions.length));
+            } catch (e) {
+              flash(t.flashWhisperFail(e));
+            }
+          }}
+          onRefreshWhisper={() => {
+            invoke<WhisperInfo>("refresh_whisper_cmd")
+              .then((w) => {
+                setSnap((prev) => (prev ? { ...prev, whisper: w } : prev));
+                flash(t.flashWhisperRefreshed(w.ready, w.models.length));
+              })
+              .catch(() => {});
+          }}
+          onOpenWhisperFolder={() => {
+            invoke("open_whisper_folder").catch(() => {});
           }}
           onAddZoom={(clipId, start, duration, scale, focusX, focusY, ease) =>
             invoke<Snapshot>("add_zoom_cmd", {

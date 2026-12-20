@@ -45,8 +45,10 @@ import {
   Transition,
   TransitionKind,
   TransitionPresetInfo,
+  TranscribeRequest,
   TtsRequest,
   VoiceInfo,
+  WhisperInfo,
 } from "../types";
 import { useI18n } from "../i18n";
 
@@ -64,6 +66,7 @@ interface InspectorProps {
   selectedClip: Clip | null;
   selectedCaption: CaptionItem | null;
   looks: LookPresetInfo[];
+  whisper?: WhisperInfo;
   mcpLogs: McpLogEntry[];
   pickingFocus: boolean;
   zoomFocus: { x: number; y: number };
@@ -103,6 +106,9 @@ interface InspectorProps {
   onImportSrt: () => void;
   onExportSrt: () => void;
   onGenerateVoiceover: (req: TtsRequest) => Promise<void>;
+  onTranscribeCaptions: (req: TranscribeRequest) => Promise<void>;
+  onRefreshWhisper: () => void;
+  onOpenWhisperFolder: () => void;
   onSetSequence: (width: number, height: number, fps: number, name: string) => void;
   onSeek: (t: number) => void;
   agentCursorsEnabled?: boolean;
@@ -192,6 +198,7 @@ export const Inspector: React.FC<InspectorProps> = ({
   selectedClip,
   selectedCaption,
   looks,
+  whisper,
   mcpLogs,
   pickingFocus,
   zoomFocus,
@@ -218,6 +225,9 @@ export const Inspector: React.FC<InspectorProps> = ({
   onImportSrt,
   onExportSrt,
   onGenerateVoiceover,
+  onTranscribeCaptions,
+  onRefreshWhisper,
+  onOpenWhisperFolder,
   onSetSequence,
   onSeek,
   agentCursorsEnabled = true,
@@ -257,6 +267,13 @@ export const Inspector: React.FC<InspectorProps> = ({
   // Zoom builder local state
   const [zoomScale, setZoomScale] = useState(1.8);
   const [zoomDur, setZoomDur] = useState(2.5);
+
+  // Optional local whisper.cpp auto-caption state
+  const [whisperLang, setWhisperLang] = useState<string>("auto");
+  const [whisperModel, setWhisperModel] = useState<string>("");
+  const [whisperReplace, setWhisperReplace] = useState<boolean>(false);
+  const [transcribing, setTranscribing] = useState<boolean>(false);
+  const [whisperCmdCopied, setWhisperCmdCopied] = useState<boolean>(false);
 
   // TTS Voiceover studio state
   const [ttsText, setTtsText] = useState("");
@@ -921,6 +938,141 @@ export const Inspector: React.FC<InspectorProps> = ({
                 </div>
               </div>
             )}
+
+            {/* Optional Local Whisper.cpp 1-Click Auto-Subtitle */}
+            <div className="section-title" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 4 }}>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+                <Mic size={12} /> {t.whisperTitle}
+              </span>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                <button
+                  className="btn-icon"
+                  style={{ width: 20, height: 20 }}
+                  title={t.whisperOpenDir}
+                  onClick={onOpenWhisperFolder}
+                >
+                  <FolderOpen size={11} />
+                </button>
+                <button
+                  className="btn-icon"
+                  style={{ width: 20, height: 20 }}
+                  title={t.whisperRefresh}
+                  onClick={onRefreshWhisper}
+                >
+                  <RefreshCw size={11} />
+                </button>
+              </span>
+            </div>
+
+            <div
+              style={{
+                padding: 10,
+                borderRadius: 8,
+                background: "var(--bg-surface)",
+                border: "1px solid var(--border)",
+                marginBottom: 14,
+                display: "flex",
+                flexDirection: "column",
+                gap: 8,
+              }}
+            >
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <span className="pill tabular" style={{ fontSize: 10 }}>
+                  <span
+                    style={{
+                      width: 6,
+                      height: 6,
+                      borderRadius: 999,
+                      background: whisper?.ready ? "#34d399" : "#71717a",
+                    }}
+                  />
+                  {whisper?.ready
+                    ? t.whisperReadyBadge(whisper.models.length)
+                    : t.whisperOptionalBadge}
+                </span>
+                {selectedClip && (selectedClip.kind === "video" || selectedClip.kind === "audio") && (
+                  <span style={{ fontSize: 10, color: "var(--text-muted)", maxWidth: 130, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                    {selectedClip.name}
+                  </span>
+                )}
+              </div>
+
+              {whisper?.ready ? (
+                <>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
+                    <select
+                      value={whisperModel || whisper.models[0]?.name || ""}
+                      onChange={(e) => setWhisperModel(e.target.value)}
+                    >
+                      {whisper.models.map((m) => (
+                        <option key={m.name} value={m.name}>
+                          {m.name} ({m.sizeMb} MB)
+                        </option>
+                      ))}
+                    </select>
+                    <select value={whisperLang} onChange={(e) => setWhisperLang(e.target.value)}>
+                      <option value="auto">{t.whisperLangAuto}</option>
+                      <option value="zh">{t.whisperLangZh}</option>
+                      <option value="en">{t.whisperLangEn}</option>
+                      <option value="ja">{t.whisperLangJa}</option>
+                    </select>
+                  </div>
+                  <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 11, color: "var(--text-secondary)", cursor: "pointer" }}>
+                    <input
+                      type="checkbox"
+                      checked={whisperReplace}
+                      onChange={(e) => setWhisperReplace(e.target.checked)}
+                    />
+                    <span>{t.whisperReplaceCc}</span>
+                  </label>
+                  <button
+                    className="btn btn-primary"
+                    style={{ width: "100%", justifyContent: "center" }}
+                    disabled={transcribing || (project.clips.length === 0 && project.assets.length === 0)}
+                    onClick={async () => {
+                      setTranscribing(true);
+                      try {
+                        const targetClipId =
+                          selectedClip && (selectedClip.kind === "video" || selectedClip.kind === "audio")
+                            ? selectedClip.id
+                            : null;
+                        await onTranscribeCaptions({
+                          clipId: targetClipId,
+                          language: whisperLang,
+                          model: whisperModel || whisper.models[0]?.name || null,
+                          replaceExisting: whisperReplace,
+                        });
+                      } finally {
+                        setTranscribing(false);
+                      }
+                    }}
+                  >
+                    <Sparkles size={12} />
+                    <span>{transcribing ? t.whisperRunning : t.whisperRunBtn}</span>
+                  </button>
+                </>
+              ) : (
+                <>
+                  <div style={{ fontSize: 10.5, color: "var(--text-secondary)", lineHeight: 1.5 }}>
+                    {t.whisperSetupDesc}
+                  </div>
+                  <button
+                    className="btn"
+                    style={{ width: "100%", justifyContent: "center", fontSize: 11 }}
+                    onClick={() => {
+                      navigator.clipboard
+                        .writeText("powershell -ExecutionPolicy Bypass -File .\\scripts\\download-whisper.ps1 -Model base")
+                        .catch(() => {});
+                      setWhisperCmdCopied(true);
+                      setTimeout(() => setWhisperCmdCopied(false), 2000);
+                    }}
+                  >
+                    {whisperCmdCopied ? <Check size={11.5} color="#34d399" /> : <Copy size={11.5} />}
+                    <span>{whisperCmdCopied ? t.whisperCopiedInstall : t.whisperCopyInstall}</span>
+                  </button>
+                </>
+              )}
+            </div>
 
             {/* Captions Style & Quick Manager */}
             <div className="section-title" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 4 }}>

@@ -333,6 +333,29 @@ export interface LookPresetInfo {
   grade: ColorGrade;
 }
 
+export interface WhisperModelInfo {
+  name: string;
+  path: string;
+  sizeMb: number;
+}
+
+export interface WhisperInfo {
+  cliPath?: string | null;
+  modelsDir: string;
+  models: WhisperModelInfo[];
+  ready: boolean;
+}
+
+export interface TranscribeRequest {
+  clipId?: string | null;
+  assetId?: string | null;
+  language?: string | null;
+  model?: string | null;
+  replaceExisting?: boolean;
+  maxLen?: number | null;
+  prompt?: string | null;
+}
+
 export interface Snapshot {
   sessionId?: string;
   agentName?: string;
@@ -351,6 +374,7 @@ export interface Snapshot {
   exportJobs: ExportJobStatus[];
   mcpLogs: McpLogEntry[];
   looks: LookPresetInfo[];
+  whisper?: WhisperInfo;
   hasAutosave?: boolean;
 }
 

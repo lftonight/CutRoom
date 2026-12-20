@@ -8,9 +8,9 @@
   <a href="README.md">English</a> | <strong>简体中文</strong>
 </p>
 
-> **公开免费下载 · MIT 开源协议 · Windows 轻量原生视频编辑器（单文件仅 ~4.9 MB）**
+> **公开免费 · MIT 开源 · 仅 ~5 MB 的 Windows 原生多 Agent 并发视频剪辑工作室**
 >
-> **CutRoom 是一个完全公开、开源免费的本地 Windows 视频剪辑软件，任何人都可以直接前往本仓库 [Releases](../../releases) 页面免费下载绿色单文件版（免安装、无需登录账号、无水印、无会员付费墙、纯本地运行），专为人工剪辑与多窗口并发 AI Agent 剪片工作室打造。完整版本历史请参阅 [`CHANGELOG.md`](CHANGELOG.md)。**
+> **CutRoom 是一款专为多 AI Agent 并发批量剪辑与人机协同而生的纯本地 Windows 原生视频剪辑室（单文件仅 ~5 MB，纯无头 `--headless` 仅占 ~12 MB 内存）**，可直接前往本仓库 [Releases](../../releases) 免费下载绿色版（免安装、无需登录、无水印、纯本地离线）。内置 **可选本地 `whisper.cpp` 一键转字幕**、**类 Egolite 多窗口并行与人工接管/交还 Agent**、**电影级三色轮**、**4K 多格式 NVENC 硬件导出** 与 **55 个 MCP 工具**。完整更新日志见 [`CHANGELOG.md`](CHANGELOG.md)。
 
 ![CutRoom v0.8.0 — 9 光标多智能体实时并发剪辑与全新电影镜头商标](docs/images/cutroom-v080-editor.png)
 
@@ -41,10 +41,11 @@
 
 ---
 
-## 2. 原生多窗口并发、人工接管/交还 Agent 与电影镜头品牌标识（`v0.8.0`）
+## 2. 为什么选择 CutRoom（`v0.9.0`）——专为多 Agent 并发打造的轻量原生工作室
 
-面向 **AI 工作室批量粗剪与多 Agent 并发协作**（如 Antigravity、WorkBuddy、Claude、Codex 同时各自剪辑不同视频），**`v0.8.0`** 在 `v0.7.0 Studio` 基础上进一步补齐类 Egolite 原生多窗口并行剪辑、接管/交还控制流与全新电影镜头商标（详见 [`docs/FRONTEND_UI.zh-CN.md`](docs/FRONTEND_UI.zh-CN.md)）：
+市面上大多数开源 AI 剪辑软件要么打包了 250～720 MB+ 的 Electron 重客户端，要么是完全看不到时间线的纯命令行黑盒。**`CutRoom v0.9.0`** 用仅 **~5 MB** 的纯原生 Windows 单文件同时补齐了“多 Agent 并发批处理”与“随时可视化接管微调”的完整闭环（详见 [`docs/FRONTEND_UI.zh-CN.md`](docs/FRONTEND_UI.zh-CN.md)）：
 
+- **可选本地 `whisper.cpp` 一键离线转字幕（`v0.9.0` · `transcribe_captions` / `whisper_status`）**：主程序体积不膨胀，按需运行 [`scripts/download-whisper.ps1`](scripts/download-whisper.ps1) 即可下载官方 MIT `whisper-cli.exe`（~8.7 MB）与 GGML 模型（`tiny`/`base`/`small`/`turbo`）；在右侧 `配音字幕` 面板点击 **「一键识别生成字幕」**，或让 AI Agent 直接调用 MCP `transcribe_captions`，即可纯离线将任意音视频片段自动转成精确对齐时间轴的简体中文/多语种 CC 字幕（零云端、零 API 费）。
 - **全新「电影摄像机镜头 × C」高级感商标（`docs/brand/cutroom-logo.svg`）**：以哑光阳极氧化黑电影摄像机机身、右上角红点 REC 指示灯、多镀膜六叶光圈玻璃镜组，与大开口拉丝银白字母 **「C」** 镜筒融为一体，同步更新至应用顶栏、深色 Windows 11 原生标题栏、多分辨率 `icon.ico` 及 GitHub 品牌资产（内置一键生成脚本 [`scripts/build_brand_icons.mjs`](scripts/build_brand_icons.mjs)）。
 - **类 Egolite 原生多窗口并发弹出（`独立多开 / Pop Out` · `POST /ui/open_window`）**：点击顶栏或 Studio Wall 任意卡片的 **「独立多开」**（或调用 HTTP 接口 `POST /ui/open_window`），即可将多个隔离会话弹出为**多个独立原生编辑窗口**（`?session=<id>`）并排平铺。每个窗口独立渲染各自的视频预览、时间线、导出进度与多鼠标光标群，内置深色 Windows 11 原生标题栏与 CSS 容器查询自适应画布（`100cqw`/`100cqh`），多窗平铺依然清晰不裁切。
 - **底部悬浮「人工接管 / 交还给 Agent」控制条（`POST /sessions/{id}/control`）**：每个编辑工作区底部均内置极简磨砂玻璃悬浮控制胶囊与边缘光晕指示——Agent 自动剪辑时呈现**柔和冷蓝呼吸光边**并支持一键 **「人工接管」**；人工接管后切为**暖琥珀高亮光边**（显示 **「你正在控制」** + 白色 **「交还给 Agent」** 按钮），此时该会话的非只读 MCP 写入自动进入安全暂停锁（`pausedByHuman: true`），避免 Agent 覆盖人工微调，点击 **「交还给 Agent」** 即刻无缝恢复自动剪辑。
@@ -74,6 +75,7 @@
 |---|---|---|
 | [`scripts/build.ps1`](scripts/build.ps1) | **一键复刻编译脚本**：构建前端（`tsc` + Vite）并编译带 `--features custom-protocol` 的单文件原生 Release 可执行程序（自动兼容标准 Visual Studio Build Tools 与便携 `xwin` MSVC 环境） | `powershell -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Mode release` |
 | [`scripts/download-ofl-fonts.ps1`](scripts/download-ofl-fonts.ps1) | **开源商用字体一键安装脚本**：下载 8 款 SIL OFL 1.1 免费商用中英文字体（得意黑、霞鹜文楷、站酷三件套、马善政毛笔楷书、钟齐志莽行书、JetBrains Mono）至 `%LOCALAPPDATA%\CutRoom\fonts` | `powershell -ExecutionPolicy Bypass -File .\scripts\download-ofl-fonts.ps1` |
+| [`scripts/download-whisper.ps1`](scripts/download-whisper.ps1) | **可选本地 `whisper.cpp` 一键安装脚本**：自动下载官方 MIT `whisper-cli.exe`（~8.7 MB）与 GGML 模型（`tiny`/`base`/`small`/`turbo`）至 `%LOCALAPPDATA%\CutRoom\whisper`，解锁 100% 离线语音转字幕 | `powershell -ExecutionPolicy Bypass -File .\scripts\download-whisper.ps1 -Model base` |
 | [`scripts/mcp-bridge.mjs`](scripts/mcp-bridge.mjs) | **自动拉起 + 多会话 MCP Stdio 桥接脚本**：首次收到请求时自动拉起 `cutroom.exe`（支持 `--background` / `--headless`），并支持 `--session <id>` / `--agent <name>` 独立隔离通道 | `node .\scripts\mcp-bridge.mjs --headless --session workbuddy` |
 | [`scripts/verify_e2e.ps1`](scripts/verify_e2e.ps1) | **全链路端到端验证脚本**：自动拉起 `cutroom.exe`，通过 MCP 验证多工具、双镜头真 `xfade` 转场、运镜、画中画、开源音效、离线配音、BGM 自动闪避与 1080p NVENC 导出 | `powershell -ExecutionPolicy Bypass -File .\scripts\verify_e2e.ps1` |
 | [`Launch-CutRoom.bat`](Launch-CutRoom.bat) | **Windows 一键启动器**：双击直接启动 `cutroom.exe`（同时兼容绿色压缩包目录与源码编译目录，并透传 CLI 参数） | 双击运行或 `Launch-CutRoom.bat --headless` |
@@ -87,7 +89,7 @@
 - **20 款 CC0 开源无版权工作室音效库**：纯 Rust DSP 实时合成 48 kHz 立体声 WAV（零版权隐患、不膨胀主程序体积），支持右侧面板 **实时试听 + 一键铺轨**。
 - **21 款开源商用 + 系统字体**：8 款 SIL OFL 1.1 免费商用中英文字体 + 13 款系统字体，`@font-face` 所见即所得预览 + `drawtext`/`libass` 高清导出，支持将任意 `.ttf`/`.otf` 拖入 `%LOCALAPPDATA%\CutRoom\fonts` 刷新生效。
 - **一键离线配音 + CC 字幕轨 + BGM 自动闪避 + 去静音气口**：内置 Windows 11 离线中英文音色并支持外接任意 OpenAI 兼容 TTS（CosyVoice / Kokoro / FishSpeech）；支持 `.srt` 导入、烧录动效 ASS 字幕与广播级侧链压限自动闪避。
-- **内置 53 个 AI Agent MCP 工具 + 多会话并发隔离**：支持多个 AI Agent 并行新建/管理隔离工作区（`create_session` / `list_sessions` / `close_session`）、并发批量多格式导出与无头自动拉起。
+- **内置 55 个 AI Agent MCP 工具 + 多会话并发隔离**：支持多个 AI Agent 并行新建/管理隔离工作区（`create_session` / `list_sessions` / `close_session`）、调用 `transcribe_captions` 离线语音自动打轴、并发批量多格式导出与无头自动拉起。
 
 ---
 
@@ -95,7 +97,7 @@
 
 ### 方式一：直接下载绿色版开箱即用（推荐普通用户）
 
-1. **下载 CutRoom**：前往本仓库右侧 **[Releases](../../releases)** 页面，下载最新版 `CutRoom-v0.8.0-windows-x64.zip`（或独立单文件 `cutroom.exe`，仅 ~4.94 MB）并解压到任意目录。
+1. **下载 CutRoom**：前往本仓库右侧 **[Releases](../../releases)** 页面，下载最新版 `CutRoom-v0.9.0-windows-x64.zip`（或独立单文件 `cutroom.exe`，仅 ~5.0 MB）并解压到任意目录。
 2. **准备 FFmpeg**（用于媒体索引、波形生成与硬件导出）：
    - 在终端执行 `winget install Gyan.FFmpeg` 并重开终端（或将 `ffmpeg.exe` 与 `ffprobe.exe` 放在 `cutroom.exe` 同目录 / 写入系统 `PATH` / 设置环境变量 `CUTROOM_FFMPEG`）。
 3. **（可选）一键安装 8 款免费商用中英文字体**：

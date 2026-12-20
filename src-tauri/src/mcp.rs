@@ -11,6 +11,7 @@ use crate::model::{
 use crate::session::{now_ms, SessionMeta, StudioManager};
 use crate::sfx::{ensure_sfx_wav, sfx_catalog};
 use crate::tts::{detect_silences, synthesize_voiceover};
+use crate::whisper::{detect_whisper, transcribe_media_local, TranscribeRequest};
 use axum::body::Body;
 use axum::extract::{Path as AxumPath, Query, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
@@ -182,15 +183,18 @@ async fn health_handler(State(studio): State<StudioManager>) -> impl IntoRespons
     let (_, active_state) = studio.active_session().await;
     let session_count = studio.sessions.lock().await.len();
     let store = active_state.store.lock().await;
+    let wh = detect_whisper();
     Json(json!({
         "ok": true,
         "name": "CutRoom",
-        "version": "0.8.0",
+        "version": "0.9.0",
         "pid": std::process::id(),
         "headless": studio.headless,
         "multiSession": true,
         "multiWindow": true,
         "controlHandoff": true,
+        "whisperReady": wh.ready,
+        "whisperModels": wh.models.len(),
         "sessions": session_count,
         "maxNvenc": studio.max_nvenc,
         "runtime": store.runtime,
@@ -1037,6 +1041,28 @@ pub fn mcp_tool_definitions() -> Vec<Value> {
             true,
         ),
         tool_def(
+            "whisper_status",
+            "Inspects optional local whisper.cpp CLI installation and downloaded GGML models for offline 1-click auto-subtitles.",
+            json!({}),
+            &[],
+            true,
+        ),
+        tool_def(
+            "transcribe_captions",
+            "Transcribes a video/audio clip (or the active timeline's primary audio/video clip) locally using optional whisper.cpp and populates timestamped captions directly onto the CC track.",
+            json!({
+                "clip_id": { "type": "string", "description": "Optional timeline clip ID to transcribe (auto-picks primary speech/video clip if omitted)" },
+                "asset_id": { "type": "string", "description": "Optional media asset ID to transcribe from 0.0s" },
+                "language": { "type": "string", "description": "Language code: auto | zh | en | ja | ko (default: auto)" },
+                "model": { "type": "string", "description": "Optional GGML model filename or stem (e.g. 'base', 'small', 'turbo', 'ggml-base.bin')" },
+                "replace_existing": { "type": "boolean", "description": "Replace existing CC captions instead of merging (default: false)" },
+                "max_len": { "type": "integer", "description": "Optional max characters per subtitle line (8..120)" },
+                "prompt": { "type": "string", "description": "Optional initial prompt to guide terminology or script style" }
+            }),
+            &[],
+            false,
+        ),
+        tool_def(
             "agent_cursor",
             "Displays or animates one or more live multiplayer AI cursors on the CutRoom canvas (supports single cursor fields or a `cursors` array for parallel multi-agent choreography).",
             json!({
@@ -1179,7 +1205,9 @@ fn default_agent_persona(tool_name: &str) -> (&'static str, &'static str, &'stat
         "generate_voiceover" | "add_sfx" | "set_audio" | "set_track_ducking"
         | "detect_silences" | "list_voices" | "list_sfx" => ("audio", "Audio · 配音音效", "#34D399"),
         "add_title" | "set_title_style" | "set_captions" | "import_srt" | "export_srt"
-        | "list_fonts" => ("caption", "Caption · 字幕排版", "#F59E0B"),
+        | "transcribe_captions" | "whisper_status" | "list_fonts" => {
+            ("caption", "Caption · Whisper", "#F59E0B")
+        }
         "export" | "export_status" | "cancel_export" => ("render", "Render · NVENC", "#FB7185"),
         _ => ("director", "Director · 剪辑", "#38BDF8"),
     }
@@ -1531,6 +1559,20 @@ async fn emit_auto_cursor_for_tool(
                     )
                 }
             }
+            "transcribe_captions" => (
+                if pre_phase {
+                    "Whisper 本地识别语音中".to_string()
+                } else {
+                    "Whisper 自动字幕已上轨".to_string()
+                },
+                "timeline-track".to_string(),
+                Some("CC".to_string()),
+                Some(playhead + 1.0),
+                None,
+                None,
+                None,
+                Some("voice".to_string()),
+            ),
             "set_captions" | "import_srt" => {
                 let cnt = args["captions"].as_array().map(|a| a.len()).unwrap_or(0);
                 let act = if cnt > 0 {
@@ -1747,15 +1789,8 @@ async fn mcp_handler(
 
                 let is_readonly_poll = matches!(
                     name,
-                    "export_status"
-                        | "get_project"
-                        | "list_media"
-                        | "list_fonts"
-                        | "list_voices"
-                        | "list_sfx"
-                        | "list_motions"
-                        | "list_transitions"
-                        | "list_looks"
+                    "export_status" | "get_project" | "list_media" | "list_fonts" | "list_voices" | "list_sfx"
+        | "list_motions" | "list_transitions" | "list_looks" | "whisper_status"
                 );
 
                 // Respect Egolite-style Human Takeover lock on non-readonly tools
@@ -1796,7 +1831,11 @@ async fn mcp_handler(
 
                     if matches!(
                         name,
-                        "import_media" | "generate_voiceover" | "export" | "detect_silences"
+                        "import_media"
+                            | "generate_voiceover"
+                            | "transcribe_captions"
+                            | "export"
+                            | "detect_silences"
                     ) {
                         emit_auto_cursor_for_tool(&state, &headers, name, &args, true).await;
                     }
@@ -2879,6 +2918,40 @@ async fn execute_mcp_tool(
                 Ok(text_content(json!(jobs)))
             }
         }
+        "whisper_status" => {
+            let info = detect_whisper();
+            Ok(text_content(json!({
+                "ready": info.ready,
+                "cliPath": info.cli_path,
+                "modelsDir": info.models_dir,
+                "models": info.models,
+                "setupHint": "Run scripts/download-whisper.ps1 to install optional local whisper.cpp + GGML model (~8.7 MB CLI + model)."
+            })))
+        }
+        "transcribe_captions" => {
+            let req = TranscribeRequest {
+                clip_id: args["clip_id"]
+                    .as_str()
+                    .or_else(|| args["clipId"].as_str())
+                    .map(String::from),
+                asset_id: args["asset_id"]
+                    .as_str()
+                    .or_else(|| args["assetId"].as_str())
+                    .map(String::from),
+                language: args["language"].as_str().map(String::from),
+                model: args["model"].as_str().map(String::from),
+                replace_existing: args["replace_existing"]
+                    .as_bool()
+                    .or_else(|| args["replaceExisting"].as_bool()),
+                max_len: args["max_len"]
+                    .as_u64()
+                    .or_else(|| args["maxLen"].as_u64())
+                    .map(|v| v as u32),
+                prompt: args["prompt"].as_str().map(String::from),
+            };
+            let res = transcribe_into_session(state, req).await?;
+            Ok(text_content(res))
+        }
         "agent_cursor" => {
             let mut emitted = 0usize;
             if let Some(arr) = args["cursors"].as_array() {
@@ -3214,4 +3287,150 @@ pub async fn start_export_job(state: SharedState, req: ExportRequest) -> Result<
     });
 
     Ok(job_id)
+}
+
+pub async fn transcribe_into_session(
+    state: &SharedState,
+    req: TranscribeRequest,
+) -> Result<Value, String> {
+    // 1. Resolve ffmpeg path & media source slice (explicit clip_id -> asset_id -> smart auto-pick from timeline!)
+    let (ffmpeg_path, media_path, source_start, clip_dur, timeline_offset, target_label) = {
+        let store = state.store.lock().await;
+        let ffmpeg = store
+            .runtime
+            .ffmpeg_path
+            .clone()
+            .ok_or_else(|| "FFmpeg binary not found (required to extract 16kHz audio for whisper.cpp)".to_string())?;
+
+        if let Some(ref cid) = req.clip_id.as_deref().filter(|s| !s.trim().is_empty()) {
+            let clip = store
+                .project
+                .clips
+                .iter()
+                .find(|c| c.id == *cid)
+                .ok_or_else(|| format!("Clip not found: {cid}"))?;
+            let aid = clip
+                .asset_id
+                .as_deref()
+                .ok_or_else(|| "Selected clip has no media asset".to_string())?;
+            let asset = store
+                .project
+                .asset(aid)
+                .ok_or_else(|| format!("Asset not found: {aid}"))?;
+            (
+                ffmpeg,
+                asset.path.clone(),
+                clip.source_start,
+                Some(clip.duration),
+                clip.start,
+                clip.name.clone(),
+            )
+        } else if let Some(ref aid) = req.asset_id.as_deref().filter(|s| !s.trim().is_empty()) {
+            let asset = store
+                .project
+                .asset(aid)
+                .ok_or_else(|| format!("Asset not found: {aid}"))?;
+            (ffmpeg, asset.path.clone(), 0.0, None, 0.0, asset.name.clone())
+        } else {
+            // Smart auto-pick: prefer A1 voiceover/audio clip, else first audio/video clip with audio, else first media asset
+            let a1_track_id = store
+                .project
+                .tracks
+                .iter()
+                .find(|t| t.name.eq_ignore_ascii_case("A1") || matches!(t.kind, TrackKind::Audio))
+                .map(|t| t.id.clone());
+
+            let chosen_clip = a1_track_id
+                .as_deref()
+                .and_then(|tid| {
+                    store
+                        .project
+                        .clips
+                        .iter()
+                        .find(|c| c.track_id == tid && c.asset_id.is_some())
+                })
+                .or_else(|| {
+                    store.project.clips.iter().find(|c| {
+                        matches!(c.kind, ClipKind::Audio | ClipKind::Video) && c.asset_id.is_some()
+                    })
+                });
+
+            if let Some(clip) = chosen_clip {
+                let aid = clip.asset_id.as_deref().unwrap();
+                let asset = store
+                    .project
+                    .asset(aid)
+                    .ok_or_else(|| format!("Asset not found: {aid}"))?;
+                (
+                    ffmpeg,
+                    asset.path.clone(),
+                    clip.source_start,
+                    Some(clip.duration),
+                    clip.start,
+                    clip.name.clone(),
+                )
+            } else if let Some(asset) = store
+                .project
+                .assets
+                .iter()
+                .find(|a| a.has_audio || matches!(a.kind, crate::model::MediaKind::Audio | crate::model::MediaKind::Video))
+            {
+                (ffmpeg, asset.path.clone(), 0.0, None, 0.0, asset.name.clone())
+            } else {
+                return Err("No audio or video clip found to transcribe. Import media or add a clip first.".to_string());
+            }
+        }
+    };
+
+    // 2. Run local whisper.cpp transcription asynchronously (non-blocking lock!)
+    let res = transcribe_media_local(
+        &ffmpeg_path,
+        &media_path,
+        source_start,
+        clip_dur,
+        timeline_offset,
+        req.language.as_deref(),
+        req.model.as_deref(),
+        req.max_len,
+        req.prompt.as_deref(),
+    )
+    .await?;
+
+    let added_count = res.captions.len();
+    let captions_out = res.captions.clone();
+
+    // 3. Commit captions onto the CC track with undo history
+    {
+        let mut store = state.store.lock().await;
+        store.push_undo();
+        if req.replace_existing.unwrap_or(false) {
+            store.project.captions = res.captions;
+        } else {
+            store.project.captions.extend(res.captions);
+            store.project.captions.sort_by(|a, b| {
+                a.start
+                    .partial_cmp(&b.start)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            });
+        }
+        store.log_mcp(
+            "transcribe_captions",
+            format!(
+                "Whisper ({}) generated {} captions for '{}' in {:.1}s",
+                res.model_name, added_count, target_label, res.elapsed_secs
+            ),
+            true,
+        );
+    }
+    state.emit_project_updated();
+
+    Ok(json!({
+        "ok": true,
+        "count": added_count,
+        "target": target_label,
+        "model": res.model_name,
+        "language": res.language,
+        "elapsedSecs": (res.elapsed_secs * 100.0).round() / 100.0,
+        "captions": captions_out
+    }))
 }

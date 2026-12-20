@@ -1,6 +1,6 @@
 [package]
 name = "cutroom"
-version = "0.8.0"
+version = "0.9.0"
 description = "Lightweight native Windows open-source video editor with NVENC and MCP"
 authors = ["CutRoom Contributors"]
 license = "MIT"

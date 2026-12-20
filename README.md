@@ -8,9 +8,9 @@
   <strong>English</strong> | <a href="README.zh-CN.md">简体中文</a>
 </p>
 
-> **Free, Public & Open-Source (MIT) · Lightweight Native Windows Video Editor (~4.9 MB single executable)**
+> **Free, Public & Open-Source (MIT) · ~5 MB Native Windows Multi-Agent Video Studio**
 >
-> **CutRoom is a 100% public, free, open-source video editor for Windows that anyone can download directly from [GitHub Releases](https://github.com/lftonight/CutRoom/releases)** — zero installation, no sign-in, no watermarks, no subscriptions, and 100% local execution. Built for both humans and **concurrent multi-window AI Agent video studios** (Antigravity, WorkBuddy, Claude Code, Codex, and headless batch pipelines). See [`CHANGELOG.md`](CHANGELOG.md) for full release history.
+> **CutRoom is an ultra-lightweight (~5 MB single executable, ~12 MB RAM `--headless`), 100% local, MIT open-source video editing studio for Windows built from the ground up for concurrent AI Agents and fast rough-to-final cuts.** Download directly from [GitHub Releases](https://github.com/lftonight/CutRoom/releases) — zero installation, zero cloud lock-in, no sign-in, no watermarks. Features **optional offline `whisper.cpp` 1-click auto-subtitles**, **Egolite-style multi-window pop-out with live Human Takeover / Hand Back to Agent**, **3-wheel color grading**, **4K multi-format NVENC export**, and **55 built-in MCP tools**. See [`CHANGELOG.md`](CHANGELOG.md) for full release history.
 
 ![CutRoom v0.8.0 — Live 9-Agent Swarm Editing & Cinema-Lens Identity](docs/images/cutroom-v080-editor.png)
 
@@ -41,10 +41,11 @@
 
 ---
 
-## 2. Multi-Window Concurrent Studio, Human/Agent Control Handoff & New Cinema-Lens Identity (`v0.8.0`)
+## 2. Why CutRoom (`v0.9.0`) — Built for Multi-Agent Video Studios
 
-Designed as a **batch-editing video studio for concurrent AI Agents** (Antigravity, WorkBuddy, Claude Code, Codex, and custom pipelines), **`v0.8.0`** builds on `v0.7.0 Studio` with true multi-window pop-out workspaces, Egolite-style human takeover/hand-back controls, and a new precision **Cinema-Lens "C"** brand identity (see [`docs/FRONTEND_UI.md`](docs/FRONTEND_UI.md)):
+Most open-source AI video editors either bundle Electron into 250–720+ MB heavy apps, or offer headless FFmpeg CLIs with no visual timeline when a human needs to step in. **`CutRoom v0.9.0`** delivers a **~5 MB native Windows studio** uniting autonomous batch pipelines with instant human visual control (see [`docs/FRONTEND_UI.md`](docs/FRONTEND_UI.md)):
 
+- **Optional Local `whisper.cpp` 1-Click Auto-Subtitles (`v0.9.0` · `transcribe_captions` / `whisper_status`)**: Keep `cutroom.exe` at ~5 MB while unlocking 100% offline speech-to-subtitle transcription. Run [`scripts/download-whisper.ps1`](scripts/download-whisper.ps1) once to install the official MIT `whisper-cli.exe` (~8.7 MB) + GGML model (`tiny`/`base`/`small`/`turbo`), then click **`Auto Transcribe to CC`** in the `Voice & CC` inspector or let AI Agents call `transcribe_captions` over MCP to generate clip-aligned timestamped captions with zero cloud APIs.
 - **New Precision Cinema-Lens "C" Trademark (`docs/brand/cutroom-logo.svg`)**: Anodized matte-black cinema camera chassis + multi-coated optical aperture lens sculpted into a bold brushed-silver **"C"** with ruby REC tally dot — synced across the app topbar, dark Windows 11 native titlebar, multi-resolution `icon.ico`, and GitHub brand assets (rebuilt via [`scripts/build_brand_icons.mjs`](scripts/build_brand_icons.mjs)).
 - **True Egolite-Style Multi-Window Concurrent Pop-Out (`Pop Out` / `POST /ui/open_window`)**: Click **`Pop Out`** on any Studio Wall card or top bar (or call `POST /ui/open_window` with `session_id`, `x`, `y`, `width`, `height`) to spawn real independent native CutRoom editor windows (`?session=<id>`) tiled side-by-side. Every popped-out window subscribes only to its own session events, flies its own live multi-cursor swarm, and adapts seamlessly via CSS Container Queries (`100cqw`/`100cqh`) and dark native Windows 11 chrome.
 - **Egolite-Style `Take Over` / `Hand Back to Agent` Floating Control Dock (`POST /sessions/{id}/control`)**: Every workspace features a restrained frosted-glass control capsule at the bottom center plus subtle ambient perimeter edge lighting — **sky-blue glow** while AI Agents autonomously edit (`Take Over` button ready), flipping instantly to **warm amber glow** (`You're in control · Hand Back to Agent`) when a human steps in. While under human control, non-readonly MCP writes safely pause (`pausedByHuman: true`) so Agents never overwrite your manual tweaks until you click **`Hand Back to Agent`**.
@@ -74,6 +75,7 @@ Every script needed to build from scratch, fetch free commercial fonts, bridge M
 |---|---|---|
 | [`scripts/build.ps1`](scripts/build.ps1) | **One-click Windows build script**: builds frontend (`tsc` + Vite) and compiles a standalone Release binary with `--features custom-protocol` (auto-supports standard Visual Studio Build Tools or portable `xwin`) | `powershell -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Mode release` |
 | [`scripts/download-ofl-fonts.ps1`](scripts/download-ofl-fonts.ps1) | **Open-source font installer**: downloads 8 curated SIL OFL 1.1 free-for-commercial-use fonts (Smiley Sans, LXGW WenKai, ZCOOL KuaiLe/HuangYou/XiaoWei, Ma Shan Zheng, Zhi Mang Xing, JetBrains Mono) into `%LOCALAPPDATA%\CutRoom\fonts` | `powershell -ExecutionPolicy Bypass -File .\scripts\download-ofl-fonts.ps1` |
+| [`scripts/download-whisper.ps1`](scripts/download-whisper.ps1) | **Optional local `whisper.cpp` installer**: downloads official MIT `whisper-cli.exe` (~8.7 MB) + GGML model (`tiny`/`base`/`small`/`turbo`) into `%LOCALAPPDATA%\CutRoom\whisper` for 100% offline 1-click auto-subtitles | `powershell -ExecutionPolicy Bypass -File .\scripts\download-whisper.ps1 -Model base` |
 | [`scripts/mcp-bridge.mjs`](scripts/mcp-bridge.mjs) | **Auto-launch + multi-session MCP Stdio bridge**: automatically spawns `cutroom.exe` (`--background` or `--headless`) on first tool call and routes `--session <id>` / `--agent <name>` to `127.0.0.1:47920/mcp` | `node .\scripts\mcp-bridge.mjs --headless --session workbuddy` |
 | [`scripts/verify_e2e.ps1`](scripts/verify_e2e.ps1) | **End-to-end verification suite**: launches `cutroom.exe` and tests MCP tools, two-clip real `xfade` transition, camera motion, rounded PiP, CC0 SFX, offline TTS, ASS subtitles, BGM ducking, and 1080p NVENC/x264 export | `powershell -ExecutionPolicy Bypass -File .\scripts\verify_e2e.ps1` |
 | [`Launch-CutRoom.bat`](Launch-CutRoom.bat) | **Windows quick launcher**: double-click to start `cutroom.exe` (works in both unzipped portable packages and compiled source trees, forwards CLI flags) | Double-click or `Launch-CutRoom.bat --headless` |
@@ -87,7 +89,7 @@ Every script needed to build from scratch, fetch free commercial fonts, bridge M
 - **20 Royalty-Free Studio SFX (CC0 / MIT)**: Synthesized on demand in pure Rust DSP at 48 kHz stereo WAV (zero binary bloat, zero copyright risk) — whooshes, risers, booms, reverse cymbals, pops, mouse clicks, mechanical typing, camera shutter, glitch zap, bells, chimes, sparkles, countdown ticks, vinyl scratch, and applause — with 1-click audition and smart track placement.
 - **21 Open-Source & System Fonts**: 8 SIL OFL 1.1 fonts + 13 curated system fonts with live `@font-face` preview, `drawtext` title rendering, and `libass` subtitle burn-in. Drop any `.ttf`/`.otf` into `%LOCALAPPDATA%\CutRoom\fonts` and click refresh.
 - **Built-in Voiceover, Subtitles, Silence Cutter & Auto-Ducking**: Offline Windows 11 TTS + OpenAI-compatible TTS endpoint support (CosyVoice, Kokoro, FishSpeech, OpenAI), `.srt` import, animated ASS subtitles, 1-click silence detection/removal, and broadcast `sidechaincompress` BGM auto-ducking.
-- **53 Built-in AI Agent MCP Tools + Multi-Session Concurrency**: Run parallel AI Agents (Antigravity, WorkBuddy, Claude Code, Codex, batch scripts) across isolated workspaces (`create_session` / `list_sessions` / `close_session` / `?session=<id>`), export 4K/multi-aspect/multi-format videos concurrently with NVENC slot gating, and auto-launch CutRoom headlessly without manual clicks.
+- **55 Built-in AI Agent MCP Tools + Multi-Session Concurrency**: Run parallel AI Agents (Antigravity, WorkBuddy, Claude Code, Codex, batch scripts) across isolated workspaces (`create_session` / `list_sessions` / `close_session` / `?session=<id>`), transcribe audio locally via `transcribe_captions`, export 4K/multi-aspect/multi-format videos concurrently with NVENC slot gating, and auto-launch CutRoom headlessly without manual clicks.
 
 ---
 
@@ -95,7 +97,7 @@ Every script needed to build from scratch, fetch free commercial fonts, bridge M
 
 ### Option 1: Download the Portable Release (Recommended)
 
-1. **Download**: Open [**GitHub Releases**](https://github.com/lftonight/CutRoom/releases) and download `CutRoom-v0.8.0-windows-x64.zip` (or standalone `cutroom.exe`, ~4.94 MB) and unzip anywhere.
+1. **Download**: Open [**GitHub Releases**](https://github.com/lftonight/CutRoom/releases) and download `CutRoom-v0.9.0-windows-x64.zip` (or standalone `cutroom.exe`, ~5.0 MB) and unzip anywhere.
 2. **Install FFmpeg** (used for media probing, waveforms, and hardware export):
    ```powershell
    winget install Gyan.FFmpeg
