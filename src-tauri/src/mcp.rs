@@ -3,28 +3,30 @@ use crate::ffmpeg::{
 };
 use crate::fonts::{discover_fonts, resolve_font};
 use crate::model::{
-    built_in_looks, motion_catalog, parse_srt, transition_catalog, CaptionItem, ClipKind,
-    ClipMask, ClipMotion, ClipTransform, EditorStore, ExportJobStatus, ExportRequest, MaskShape,
-    MotionPreset, TextAnimation, TextStyle, TrackKind, Transition, TransitionKind, TtsRequest,
-    ZoomMove,
+    autosave_path, built_in_looks, format_srt, motion_catalog, parse_srt, transition_catalog,
+    write_session_autosave_atomic, CaptionItem, ClipKind, ClipMask, ClipMotion, ClipTransform,
+    EditorStore, ExportJobStatus, ExportRequest, MaskShape, MotionPreset, Project, TextAnimation,
+    TextStyle, TrackKind, Transition, TransitionKind, TtsRequest, ZoomMove,
 };
+use crate::session::{now_ms, SessionMeta, StudioManager};
 use crate::sfx::{ensure_sfx_wav, sfx_catalog};
 use crate::tts::{detect_silences, synthesize_voiceover};
 use axum::body::Body;
-use axum::extract::{Path as AxumPath, State};
+use axum::extract::{Path as AxumPath, Query, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 use tauri::Emitter;
 use tokio::fs::File;
 use tokio::io::{AsyncReadExt, AsyncSeekExt, SeekFrom};
-use tokio::sync::Mutex;
+use tokio::sync::{watch, Mutex, Semaphore};
 use tower_http::cors::{Any, CorsLayer};
 use uuid::Uuid;
 
@@ -49,40 +51,133 @@ pub struct AgentCursorPayload {
 
 #[derive(Clone)]
 pub struct SharedState {
+    pub session_id: String,
     pub store: Arc<Mutex<EditorStore>>,
     pub app_handle: Option<tauri::AppHandle>,
+    pub export_cancels: Arc<Mutex<HashMap<String, watch::Sender<bool>>>>,
+    pub nvenc_semaphore: Arc<Semaphore>,
+    pub session_meta: Arc<Mutex<SessionMeta>>,
+    pub active_session_id: Arc<Mutex<String>>,
 }
 
 impl SharedState {
     pub fn emit_project_updated(&self) {
         if let Some(ref handle) = self.app_handle {
-            let _ = handle.emit("project-updated", ());
+            let _ = handle.emit("studio-updated", ());
+            let handle_clone = handle.clone();
+            let sid = self.session_id.clone();
+            let active = self.active_session_id.clone();
+            tokio::spawn(async move {
+                let cur = active.lock().await.clone();
+                if cur == sid {
+                    let _ = handle_clone.emit("project-updated", ());
+                }
+            });
+        }
+        // Background atomic per-session autosave for crash recovery
+        let store = self.store.clone();
+        let sid = self.session_id.clone();
+        tokio::spawn(async move {
+            let proj = {
+                let s = store.lock().await;
+                s.project.clone()
+            };
+            let _ = tokio::task::spawn_blocking(move || write_session_autosave_atomic(&sid, &proj))
+                .await;
+        });
+    }
+
+    pub async fn cancel_export_job(&self, job_id: &str) -> Result<bool, String> {
+        let sender = {
+            let map = self.export_cancels.lock().await;
+            map.get(job_id).cloned()
+        };
+        if let Some(tx) = sender {
+            let _ = tx.send(true);
+            {
+                let mut store = self.store.lock().await;
+                if let Some(job) = store.export_jobs.get_mut(job_id) {
+                    if job.state == "running" || job.state == "queued" {
+                        job.state = "cancelled".to_string();
+                        job.message = Some("Cancelled by user".to_string());
+                    }
+                }
+                store.log_mcp("cancel_export", format!("Cancelled export {job_id}"), true);
+            }
+            {
+                let mut meta = self.session_meta.lock().await;
+                meta.last_active_ms = now_ms();
+                meta.last_action = "Export cancelled".to_string();
+            }
+            self.emit_project_updated();
+            Ok(true)
+        } else {
+            Ok(false)
         }
     }
 
     pub fn emit_playback_command(&self, action: &str, time: Option<f64>) {
         if let Some(ref handle) = self.app_handle {
-            let _ = handle.emit(
-                "playback-command",
-                json!({ "action": action, "time": time }),
-            );
+            let handle_clone = handle.clone();
+            let sid = self.session_id.clone();
+            let active = self.active_session_id.clone();
+            let act = action.to_string();
+            tokio::spawn(async move {
+                if *active.lock().await == sid {
+                    let _ = handle_clone.emit(
+                        "playback-command",
+                        json!({ "action": act, "time": time }),
+                    );
+                }
+            });
         }
     }
 
     pub fn emit_agent_cursor(&self, cursor: &AgentCursorPayload) {
         if let Some(ref handle) = self.app_handle {
-            let _ = handle.emit("agent-cursor", cursor);
+            let handle_clone = handle.clone();
+            let sid = self.session_id.clone();
+            let active = self.active_session_id.clone();
+            let payload = cursor.clone();
+            tokio::spawn(async move {
+                if *active.lock().await == sid {
+                    let _ = handle_clone.emit("agent-cursor", &payload);
+                }
+            });
         }
     }
 
     pub fn emit_clear_agent_cursors(&self, agent_id: Option<&str>) {
         if let Some(ref handle) = self.app_handle {
-            let _ = handle.emit("agent-cursor-clear", json!({ "agentId": agent_id }));
+            let handle_clone = handle.clone();
+            let sid = self.session_id.clone();
+            let active = self.active_session_id.clone();
+            let aid = agent_id.map(String::from);
+            tokio::spawn(async move {
+                if *active.lock().await == sid {
+                    let _ = handle_clone.emit("agent-cursor-clear", json!({ "agentId": aid }));
+                }
+            });
         }
     }
 }
 
-pub fn build_router(state: SharedState) -> Router {
+#[derive(Deserialize, Default)]
+struct SessionQuery {
+    session: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct CreateSessionBody {
+    id: Option<String>,
+    name: Option<String>,
+    agent_name: Option<String>,
+    color: Option<String>,
+    activate: Option<bool>,
+}
+
+pub fn build_router(studio: StudioManager) -> Router {
     let cors = CorsLayer::new()
         .allow_origin(Any)
         .allow_methods(Any)
@@ -91,24 +186,37 @@ pub fn build_router(state: SharedState) -> Router {
 
     Router::new()
         .route("/health", get(health_handler))
+        .route("/sessions", get(list_sessions_handler).post(create_session_handler))
+        .route("/sessions/{session_id}", delete(close_session_handler))
+        .route("/sessions/{session_id}/activate", post(activate_session_handler))
         .route("/media/{asset_id}", get(media_range_handler))
         .route("/thumb/{asset_id}", get(thumb_handler))
         .route("/sfx/{sfx_id}", get(sfx_handler))
         .route("/font/{font_id}", get(font_handler))
+        .route("/ui/lang", post(ui_lang_handler))
+        .route("/ui/view", post(ui_view_handler))
         .route("/mcp", post(mcp_handler))
         .layer(cors)
-        .with_state(state)
+        .with_state(studio)
 }
 
-async fn health_handler(State(state): State<SharedState>) -> impl IntoResponse {
-    let store = state.store.lock().await;
+async fn health_handler(State(studio): State<StudioManager>) -> impl IntoResponse {
+    let (_, active_state) = studio.active_session().await;
+    let session_count = studio.sessions.lock().await.len();
+    let store = active_state.store.lock().await;
     Json(json!({
         "ok": true,
         "name": "CutRoom",
-        "version": "0.5.0",
+        "version": "0.7.0",
+        "pid": std::process::id(),
+        "headless": studio.headless,
+        "multiSession": true,
+        "sessions": session_count,
+        "maxNvenc": studio.max_nvenc,
         "runtime": store.runtime,
         "tools": mcp_tool_definitions().len(),
         "agentCursors": true,
+        "autosave": autosave_path().exists(),
         "voices": store.voices.len(),
         "fonts": store.fonts.len(),
         "sfx": sfx_catalog().len(),
@@ -119,6 +227,106 @@ async fn health_handler(State(state): State<SharedState>) -> impl IntoResponse {
         "assets": store.project.assets.len(),
         "duration": store.project.duration(),
     }))
+}
+
+async fn list_sessions_handler(State(studio): State<StudioManager>) -> impl IntoResponse {
+    Json(studio.list_overview().await)
+}
+
+async fn create_session_handler(
+    State(studio): State<StudioManager>,
+    Json(body): Json<CreateSessionBody>,
+) -> impl IntoResponse {
+    let (sid, state, created) = studio
+        .create_session(
+            body.id.as_deref(),
+            body.name.as_deref(),
+            body.agent_name.as_deref(),
+            body.color.as_deref(),
+        )
+        .await;
+    if body.activate.unwrap_or(false) {
+        let _ = studio.set_active_session(&sid).await;
+    }
+    let mcp_ep = {
+        let s = state.store.lock().await;
+        s.runtime.mcp_endpoint.clone()
+    };
+    let meta = state.session_meta.lock().await.clone();
+    Json(json!({
+        "ok": true,
+        "created": created,
+        "sessionId": sid,
+        "title": meta.title,
+        "agentName": meta.agent_name,
+        "color": meta.color,
+        "mcpEndpoint": mcp_ep,
+    }))
+}
+
+async fn close_session_handler(
+    State(studio): State<StudioManager>,
+    AxumPath(session_id): AxumPath<String>,
+) -> impl IntoResponse {
+    match studio.close_session(&session_id).await {
+        Ok(next_active) => Json(json!({
+            "ok": true,
+            "closed": session_id,
+            "activeSessionId": next_active
+        }))
+        .into_response(),
+        Err(e) => (StatusCode::NOT_FOUND, Json(json!({ "ok": false, "error": e }))).into_response(),
+    }
+}
+
+async fn activate_session_handler(
+    State(studio): State<StudioManager>,
+    AxumPath(session_id): AxumPath<String>,
+) -> impl IntoResponse {
+    match studio.set_active_session(&session_id).await {
+        Ok(_) => Json(json!({ "ok": true, "activeSessionId": session_id })).into_response(),
+        Err(e) => (StatusCode::NOT_FOUND, Json(json!({ "ok": false, "error": e }))).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct UiLangBody {
+    lang: String,
+}
+
+async fn ui_lang_handler(
+    State(studio): State<StudioManager>,
+    Json(body): Json<UiLangBody>,
+) -> impl IntoResponse {
+    let normalized = if body.lang.eq_ignore_ascii_case("en") {
+        "en"
+    } else {
+        "zh"
+    };
+    if let Some(ref handle) = studio.app_handle {
+        let _ = handle.emit("set-ui-lang", json!({ "lang": normalized }));
+    }
+    Json(json!({ "ok": true, "lang": normalized }))
+}
+
+#[derive(Deserialize)]
+struct UiViewBody {
+    mode: String,
+}
+
+async fn ui_view_handler(
+    State(studio): State<StudioManager>,
+    Json(body): Json<UiViewBody>,
+) -> impl IntoResponse {
+    let normalized = if body.mode.eq_ignore_ascii_case("wall") {
+        "wall"
+    } else {
+        "editor"
+    };
+    if let Some(ref handle) = studio.app_handle {
+        let _ = handle.emit("set-ui-view", json!({ "mode": normalized }));
+    }
+    Json(json!({ "ok": true, "mode": normalized }))
 }
 
 fn guess_mime(path: &str) -> &'static str {
@@ -146,14 +354,14 @@ fn guess_mime(path: &str) -> &'static str {
 }
 
 async fn media_range_handler(
-    State(state): State<SharedState>,
+    State(studio): State<StudioManager>,
     AxumPath(asset_id): AxumPath<String>,
+    Query(q): Query<SessionQuery>,
     headers: HeaderMap,
 ) -> Response {
-    let file_path = {
-        let store = state.store.lock().await;
-        store.project.asset(&asset_id).map(|a| a.path.clone())
-    };
+    let file_path = studio
+        .find_asset_path_any(&asset_id, q.session.as_deref())
+        .await;
     let Some(path) = file_path else {
         return (StatusCode::NOT_FOUND, "Asset not found").into_response();
     };
@@ -234,16 +442,13 @@ async fn media_range_handler(
 }
 
 async fn thumb_handler(
-    State(state): State<SharedState>,
+    State(studio): State<StudioManager>,
     AxumPath(asset_id): AxumPath<String>,
+    Query(q): Query<SessionQuery>,
 ) -> Response {
-    let thumb_path = {
-        let store = state.store.lock().await;
-        store
-            .project
-            .asset(&asset_id)
-            .and_then(|a| a.thumb_path.clone())
-    };
+    let thumb_path = studio
+        .find_thumb_path_any(&asset_id, q.session.as_deref())
+        .await;
     let Some(path) = thumb_path else {
         return (StatusCode::NOT_FOUND, "No thumbnail").into_response();
     };
@@ -274,12 +479,12 @@ async fn sfx_handler(AxumPath(sfx_id): AxumPath<String>) -> Response {
 }
 
 async fn font_handler(
-    State(state): State<SharedState>,
+    State(studio): State<StudioManager>,
     AxumPath(font_id): AxumPath<String>,
 ) -> Response {
     let path_opt = {
-        let store = state.store.lock().await;
-        resolve_font(&store.fonts, Some(&font_id)).map(|f| f.path.clone())
+        let fonts = studio.fonts.lock().await;
+        resolve_font(&fonts, Some(&font_id)).map(|f| f.path.clone())
     };
     let Some(path) = path_opt else {
         return (StatusCode::NOT_FOUND, "Font not found").into_response();
@@ -782,13 +987,16 @@ pub fn mcp_tool_definitions() -> Vec<Value> {
         ),
         tool_def(
             "export",
-            "Starts NVENC/FFmpeg export with zoom moves, PiP masks, animated titles, ASS captions, sidechain ducking, and LUFS loudness.",
+            "Starts NVENC/FFmpeg export with multi-aspect reframing (16:9, 9:16, 3:4, 4:3, 4:5, 1:1, 21:9, or custom width/height), 720p/1080p/2K/4K, multi-format output (mp4/mov/mkv/webm/gif), ASS captions, sidechain ducking, and 48kHz LUFS loudness.",
             json!({
                 "output_path": { "type": "string" },
-                "shape": { "type": "string", "enum": ["original", "vertical", "square", "portrait"] },
-                "height": { "type": "integer" },
-                "codec": { "type": "string", "enum": ["h264_nvenc", "hevc_nvenc", "libx264"] },
-                "quality": { "type": "string", "enum": ["high", "web"] },
+                "shape": { "type": "string", "enum": ["original", "landscape", "16:9", "vertical", "9:16", "square", "1:1", "portrait", "4:5", "portrait34", "3:4", "classic43", "4:3", "cinema", "21:9"] },
+                "width": { "type": "integer", "description": "Optional explicit output width (paired with height)" },
+                "height": { "type": "integer", "description": "Target resolution height (e.g. 720, 1080, 1440, 2160 for 4K)" },
+                "fps": { "type": "number", "description": "Optional output frame rate override (e.g. 24, 30, 60)" },
+                "format": { "type": "string", "enum": ["auto", "mp4", "mov", "mkv", "webm", "gif"], "description": "Container format (auto-inferred from output_path extension if omitted)" },
+                "codec": { "type": "string", "enum": ["h264_nvenc", "hevc_nvenc", "h264_qsv", "libx264", "libx265", "prores", "vp9", "gif"] },
+                "quality": { "type": "string", "enum": ["high", "web", "draft"] },
                 "loudness_lufs": { "type": "number" },
                 "range_only": { "type": "boolean" },
                 "burn_captions": { "type": "boolean" }
@@ -835,6 +1043,92 @@ pub fn mcp_tool_definitions() -> Vec<Value> {
             &[],
             false,
         ),
+        tool_def(
+            "new_project",
+            "Resets CutRoom to a clean blank project (undoable with history undo). Ideal before starting a fresh video edit without restarting CutRoom.",
+            json!({
+                "name": { "type": "string", "description": "Optional project name" },
+                "width": { "type": "integer", "description": "Sequence width (default 1920)" },
+                "height": { "type": "integer", "description": "Sequence height (default 1080)" },
+                "fps": { "type": "number", "description": "Frames per second (default 30)" }
+            }),
+            &[],
+            false,
+        ),
+        tool_def(
+            "save_project",
+            "Saves the current CutRoom project (.cutroom JSON) atomically to disk.",
+            json!({
+                "path": { "type": "string", "description": "Destination .cutroom file path" }
+            }),
+            &["path"],
+            false,
+        ),
+        tool_def(
+            "load_project",
+            "Loads an existing .cutroom project file from disk (undoable).",
+            json!({
+                "path": { "type": "string", "description": "Source .cutroom file path" }
+            }),
+            &["path"],
+            false,
+        ),
+        tool_def(
+            "export_srt",
+            "Exports the CC subtitle track to a UTF-8 .srt SubRip file.",
+            json!({
+                "output_path": { "type": "string", "description": "Destination .srt file path" }
+            }),
+            &["output_path"],
+            false,
+        ),
+        tool_def(
+            "remove_media",
+            "Removes a media asset from the library along with any timeline clips referencing it (undoable).",
+            json!({
+                "asset_id": { "type": "string", "description": "Media asset ID to remove" }
+            }),
+            &["asset_id"],
+            false,
+        ),
+        tool_def(
+            "cancel_export",
+            "Cancels a currently running or queued background FFmpeg export job and cleans up partial output.",
+            json!({
+                "job_id": { "type": "string", "description": "Running export job ID" }
+            }),
+            &["job_id"],
+            false,
+        ),
+        tool_def(
+            "create_session",
+            "Creates a completely isolated concurrent editing workspace session (like a new tab in Egolite/Studio Monitor) so multiple AI Agents can edit & export different videos simultaneously without interfering with each other.",
+            json!({
+                "session_id": { "type": "string", "description": "Optional custom session slug (e.g. 'antigravity-01' or 'workbuddy-02')" },
+                "name": { "type": "string", "description": "Display title for the workspace tab" },
+                "agent_name": { "type": "string", "description": "Owner Agent name (e.g. 'Antigravity', 'WorkBuddy', 'Batch #1')" },
+                "color": { "type": "string", "description": "Optional hex status dot color" },
+                "activate": { "type": "boolean", "description": "Whether to switch the desktop UI view to this tab immediately" }
+            }),
+            &[],
+            false,
+        ),
+        tool_def(
+            "list_sessions",
+            "Lists all active concurrent Studio sessions, their owner Agent, clip count, duration, status, MCP URL, and live export progress.",
+            json!({}),
+            &[],
+            true,
+        ),
+        tool_def(
+            "close_session",
+            "Closes an isolated workspace session and cancels any running export inside it without affecting other concurrent sessions.",
+            json!({
+                "session_id": { "type": "string", "description": "Session ID to close" }
+            }),
+            &["session_id"],
+            false,
+        ),
     ]
 }
 
@@ -851,7 +1145,7 @@ fn parse_animation(s: &str) -> TextAnimation {
 
 fn default_agent_persona(tool_name: &str) -> (&'static str, &'static str, &'static str) {
     match tool_name {
-        "import_media" | "list_media" | "look_at_media" | "note_media" => {
+        "import_media" | "remove_media" | "list_media" | "look_at_media" | "note_media" => {
             ("scout", "Scout · 素材库", "#818CF8")
         }
         "set_grade" | "set_motion" | "set_transition" | "add_zoom" | "remove_zoom"
@@ -859,10 +1153,9 @@ fn default_agent_persona(tool_name: &str) -> (&'static str, &'static str, &'stat
         | "list_motions" => ("colorist", "Color · 调色运镜", "#C084FC"),
         "generate_voiceover" | "add_sfx" | "set_audio" | "set_track_ducking"
         | "detect_silences" | "list_voices" | "list_sfx" => ("audio", "Audio · 配音音效", "#34D399"),
-        "add_title" | "set_title_style" | "set_captions" | "import_srt" | "list_fonts" => {
-            ("caption", "Caption · 字幕排版", "#F59E0B")
-        }
-        "export" | "export_status" => ("render", "Render · NVENC", "#FB7185"),
+        "add_title" | "set_title_style" | "set_captions" | "import_srt" | "export_srt"
+        | "list_fonts" => ("caption", "Caption · 字幕排版", "#F59E0B"),
+        "export" | "export_status" | "cancel_export" => ("render", "Render · NVENC", "#FB7185"),
         _ => ("director", "Director · 剪辑", "#38BDF8"),
     }
 }
@@ -1357,7 +1650,8 @@ fn parse_cursor_payload(v: &Value) -> AgentCursorPayload {
 }
 
 async fn mcp_handler(
-    State(state): State<SharedState>,
+    State(studio): State<StudioManager>,
+    Query(q): Query<SessionQuery>,
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Response {
@@ -1380,7 +1674,7 @@ async fn mcp_handler(
         "initialize" => Ok(json!({
             "protocolVersion": "2025-03-26",
             "capabilities": { "tools": { "listChanged": false } },
-            "serverInfo": { "name": "CutRoom", "version": "0.5.0" },
+            "serverInfo": { "name": "CutRoom", "version": "0.7.0" },
             "instructions": MCP_INSTRUCTIONS
         })),
         "ping" => Ok(json!({})),
@@ -1391,27 +1685,102 @@ async fn mcp_handler(
                 .and_then(|v| v.as_str())
                 .unwrap_or_default();
             let args = params.get("arguments").cloned().unwrap_or(json!({}));
-            if matches!(
-                name,
-                "import_media" | "generate_voiceover" | "export" | "detect_silences"
-            ) {
-                emit_auto_cursor_for_tool(&state, &headers, name, &args, true).await;
-            }
-            match execute_mcp_tool(&state, name, args.clone()).await {
-                Ok(content) => {
-                    emit_auto_cursor_for_tool(&state, &headers, name, &args, false).await;
-                    Ok(json!({ "content": content, "isError": false }))
-                }
-                Err(err) => {
-                    {
-                        let mut store = state.store.lock().await;
-                        store.log_mcp(name, format!("Error: {err}"), false);
-                    }
-                    state.emit_project_updated();
-                    Ok(json!({
+
+            // Studio-level multi-session management tools
+            if matches!(name, "create_session" | "list_sessions" | "close_session") {
+                match execute_studio_tool(&studio, name, args).await {
+                    Ok(content) => Ok(json!({ "content": content, "isError": false })),
+                    Err(err) => Ok(json!({
                         "content": [{ "type": "text", "text": err }],
                         "isError": true
-                    }))
+                    })),
+                }
+            } else {
+                // Resolve target isolated session from ?session=, X-CutRoom-Session header, or _session arg
+                let session_hint = q
+                    .session
+                    .clone()
+                    .or_else(|| {
+                        headers
+                            .get("x-cutroom-session")
+                            .and_then(|v| v.to_str().ok())
+                            .map(|s| s.to_string())
+                    })
+                    .or_else(|| args["_session"].as_str().map(|s| s.to_string()));
+
+                let agent_hint = headers
+                    .get("x-cutroom-agent-name")
+                    .and_then(|v| v.to_str().ok())
+                    .map(|s| s.to_string())
+                    .or_else(|| args["_agent"]["name"].as_str().map(|s| s.to_string()));
+
+                let (_sid, state) = studio
+                    .get_or_create_session(session_hint.as_deref(), agent_hint.as_deref())
+                    .await;
+
+                let is_readonly_poll = matches!(
+                    name,
+                    "export_status"
+                        | "get_project"
+                        | "list_media"
+                        | "list_fonts"
+                        | "list_voices"
+                        | "list_sfx"
+                        | "list_motions"
+                        | "list_transitions"
+                        | "list_looks"
+                );
+
+                // Record live activity on this session for Studio Wall & Tab Strip (ignore read-only polls)
+                if !is_readonly_poll {
+                    let mut meta = state.session_meta.lock().await;
+                    meta.last_active_ms = now_ms();
+                    meta.last_action = name.to_string();
+                    if let Some(ref ag) = agent_hint {
+                        if !ag.trim().is_empty() {
+                            meta.agent_name = ag.trim().to_string();
+                        }
+                    }
+                    drop(meta);
+                    studio.emit_studio_updated();
+                }
+
+                if matches!(
+                    name,
+                    "import_media" | "generate_voiceover" | "export" | "detect_silences"
+                ) {
+                    emit_auto_cursor_for_tool(&state, &headers, name, &args, true).await;
+                }
+                match execute_mcp_tool(&state, name, args.clone()).await {
+                    Ok(content) => {
+                        if !is_readonly_poll {
+                            emit_auto_cursor_for_tool(&state, &headers, name, &args, false).await;
+                            let mut meta = state.session_meta.lock().await;
+                            meta.last_active_ms = now_ms();
+                            if name != "export" {
+                                meta.last_action = name.to_string();
+                            }
+                            drop(meta);
+                            studio.emit_studio_updated();
+                        }
+                        Ok(json!({ "content": content, "isError": false }))
+                    }
+                    Err(err) => {
+                        {
+                            let mut store = state.store.lock().await;
+                            store.log_mcp(name, format!("Error: {err}"), false);
+                        }
+                        {
+                            let mut meta = state.session_meta.lock().await;
+                            meta.last_active_ms = now_ms();
+                            meta.last_action = format!("{name} (error)");
+                        }
+                        state.emit_project_updated();
+                        Ok(json!({
+                            "content": [{ "type": "text", "text": err }],
+                            "isError": true
+                        }))
+                    }
                 }
             }
         }
@@ -2427,7 +2796,10 @@ async fn execute_mcp_tool(
                     .ok_or("output_path required")?
                     .to_string(),
                 shape: args["shape"].as_str().unwrap_or("original").to_string(),
+                width: args["width"].as_u64().map(|v| v as u32),
                 height: args["height"].as_u64().map(|v| v as u32),
+                fps: args["fps"].as_f64(),
+                format: args["format"].as_str().map(String::from),
                 codec: args["codec"].as_str().unwrap_or("h264_nvenc").to_string(),
                 quality: args["quality"].as_str().unwrap_or("high").to_string(),
                 loudness_lufs: args["loudness_lufs"].as_f64(),
@@ -2438,6 +2810,7 @@ async fn execute_mcp_tool(
             let job_id = start_export_job(state.clone(), req).await?;
             Ok(text_content(json!({
                 "job_id": job_id,
+                "session_id": state.session_id,
                 "status": "running",
                 "note": "Export started in background. Call export_status to monitor progress."
             })))
@@ -2477,7 +2850,180 @@ async fn execute_mcp_tool(
             state.emit_clear_agent_cursors(aid);
             Ok(text_content(json!({ "ok": true, "cleared": aid.unwrap_or("all") })))
         }
+        "new_project" => {
+            let mut proj = Project::default();
+            if let Some(n) = args["name"].as_str() {
+                if !n.trim().is_empty() {
+                    proj.name = n.trim().to_string();
+                }
+            }
+            if let Some(w) = args["width"].as_u64() {
+                proj.width = (w as u32).clamp(320, 7680);
+            }
+            if let Some(h) = args["height"].as_u64() {
+                proj.height = (h as u32).clamp(240, 4320);
+            }
+            if let Some(f) = args["fps"].as_f64() {
+                proj.fps = f.clamp(12.0, 120.0);
+            }
+            let summary = format!("New project \"{}\" ({}x{} @ {}fps)", proj.name, proj.width, proj.height, proj.fps);
+            {
+                let mut store = state.store.lock().await;
+                store.push_undo();
+                store.project = proj.clone();
+                store.playhead = 0.0;
+                store.log_mcp("new_project", summary.clone(), true);
+            }
+            state.emit_playback_command("pause", Some(0.0));
+            state.emit_project_updated();
+            Ok(text_content(json!({ "ok": true, "project": proj.name, "width": proj.width, "height": proj.height, "fps": proj.fps })))
+        }
+        "save_project" => {
+            let path = args["path"].as_str().ok_or("path required")?;
+            if let Some(parent) = Path::new(path).parent() {
+                let _ = tokio::fs::create_dir_all(parent).await;
+            }
+            let json_text = {
+                let mut store = state.store.lock().await;
+                store.project.file_path = Some(path.to_string());
+                let txt = serde_json::to_string_pretty(&store.project).map_err(|e| e.to_string())?;
+                store.log_mcp("save_project", format!("Saved {path}"), true);
+                txt
+            };
+            let tmp_path = format!("{path}.tmp");
+            tokio::fs::write(&tmp_path, json_text.as_bytes())
+                .await
+                .map_err(|e| format!("Failed to write project: {e}"))?;
+            if tokio::fs::rename(&tmp_path, path).await.is_err() {
+                tokio::fs::copy(&tmp_path, path)
+                    .await
+                    .map_err(|e| format!("Failed to finalize project save: {e}"))?;
+                let _ = tokio::fs::remove_file(&tmp_path).await;
+            }
+            state.emit_project_updated();
+            Ok(text_content(json!({ "ok": true, "path": path })))
+        }
+        "load_project" => {
+            let path = args["path"].as_str().ok_or("path required")?;
+            let text = tokio::fs::read_to_string(path)
+                .await
+                .map_err(|e| format!("Failed to read project: {e}"))?;
+            let mut proj: Project =
+                serde_json::from_str(&text).map_err(|e| format!("Invalid .cutroom JSON: {e}"))?;
+            proj.file_path = Some(path.to_string());
+            let missing: Vec<String> = proj
+                .assets
+                .iter()
+                .filter(|a| !Path::new(&a.path).exists())
+                .map(|a| a.path.clone())
+                .collect();
+            let clips_len = proj.clips.len();
+            let assets_len = proj.assets.len();
+            {
+                let mut store = state.store.lock().await;
+                store.push_undo();
+                store.project = proj;
+                store.playhead = 0.0;
+                store.log_mcp("load_project", format!("Loaded {path}"), true);
+            }
+            state.emit_playback_command("pause", Some(0.0));
+            state.emit_project_updated();
+            Ok(text_content(json!({
+                "ok": true,
+                "path": path,
+                "assets": assets_len,
+                "clips": clips_len,
+                "missing_files": missing
+            })))
+        }
+        "export_srt" => {
+            let out_path = args["output_path"].as_str().ok_or("output_path required")?;
+            if let Some(parent) = Path::new(out_path).parent() {
+                let _ = tokio::fs::create_dir_all(parent).await;
+            }
+            let (srt_text, count) = {
+                let mut store = state.store.lock().await;
+                let txt = format_srt(&store.project.captions);
+                let cnt = store.project.captions.len();
+                store.log_mcp("export_srt", format!("Exported {cnt} captions to {out_path}"), true);
+                (txt, cnt)
+            };
+            tokio::fs::write(out_path, srt_text.as_bytes())
+                .await
+                .map_err(|e| format!("Failed to write SRT: {e}"))?;
+            state.emit_project_updated();
+            Ok(text_content(json!({ "ok": true, "output_path": out_path, "captions": count })))
+        }
+        "remove_media" => {
+            let asset_id = args["asset_id"].as_str().ok_or("asset_id required")?;
+            let removed_clips = {
+                let mut store = state.store.lock().await;
+                let n = store.remove_asset(asset_id)?;
+                store.log_mcp("remove_media", format!("Removed asset {asset_id} ({n} clips)"), true);
+                n
+            };
+            state.emit_project_updated();
+            Ok(text_content(json!({ "ok": true, "asset_id": asset_id, "removed_clips": removed_clips })))
+        }
+        "cancel_export" => {
+            let job_id = args["job_id"].as_str().ok_or("job_id required")?;
+            let cancelled = state.cancel_export_job(job_id).await?;
+            Ok(text_content(json!({ "ok": true, "job_id": job_id, "cancelled": cancelled })))
+        }
         _ => Err(format!("Unknown MCP tool: {name}")),
+    }
+}
+
+async fn execute_studio_tool(
+    studio: &StudioManager,
+    name: &str,
+    args: Value,
+) -> Result<Vec<Value>, String> {
+    match name {
+        "create_session" => {
+            let sid_arg = args["session_id"].as_str().or_else(|| args["sessionId"].as_str());
+            let title_arg = args["name"].as_str().or_else(|| args["title"].as_str());
+            let agent_arg = args["agent_name"].as_str().or_else(|| args["agentName"].as_str());
+            let color_arg = args["color"].as_str();
+            let activate = args["activate"].as_bool().unwrap_or(false);
+            let (sid, st, created) = studio
+                .create_session(sid_arg, title_arg, agent_arg, color_arg)
+                .await;
+            if activate {
+                let _ = studio.set_active_session(&sid).await;
+            }
+            let mcp_ep = {
+                let s = st.store.lock().await;
+                s.runtime.mcp_endpoint.clone()
+            };
+            let meta = st.session_meta.lock().await.clone();
+            Ok(text_content(json!({
+                "ok": true,
+                "created": created,
+                "session_id": sid,
+                "title": meta.title,
+                "agent_name": meta.agent_name,
+                "mcp_endpoint": mcp_ep,
+                "note": "Send all subsequent MCP calls to mcp_endpoint (or pass X-CutRoom-Session header / _session argument) for 100% isolated concurrent editing and export."
+            })))
+        }
+        "list_sessions" => {
+            let overview = studio.list_overview().await;
+            Ok(text_content(json!(overview)))
+        }
+        "close_session" => {
+            let sid = args["session_id"]
+                .as_str()
+                .or_else(|| args["sessionId"].as_str())
+                .ok_or("session_id required")?;
+            let next_active = studio.close_session(sid).await?;
+            Ok(text_content(json!({
+                "ok": true,
+                "closed": sid,
+                "active_session_id": next_active
+            })))
+        }
+        _ => Err(format!("Unknown studio tool: {name}")),
     }
 }
 
@@ -2498,6 +3044,11 @@ pub async fn start_export_job(state: SharedState, req: ExportRequest) -> Result<
     };
 
     let job_id = Uuid::new_v4().to_string();
+    let (cancel_tx, cancel_rx) = watch::channel(false);
+    {
+        let mut cancels = state.export_cancels.lock().await;
+        cancels.insert(job_id.clone(), cancel_tx);
+    }
     {
         let mut store = state.store.lock().await;
         store.export_jobs.insert(
@@ -2514,30 +3065,71 @@ pub async fn start_export_job(state: SharedState, req: ExportRequest) -> Result<
         );
         store.log_mcp("export", format!("Exporting to {}", req.output_path), true);
     }
+    {
+        let mut meta = state.session_meta.lock().await;
+        meta.last_active_ms = now_ms();
+        meta.last_action = format!("Exporting ({})", req.codec);
+    }
     state.emit_project_updated();
 
     let state_bg = state.clone();
     let jid_bg = job_id.clone();
+    let nvenc_sem = state.nvenc_semaphore.clone();
     tokio::spawn(async move {
         let state_prog = state_bg.clone();
         let jid_prog = jid_bg.clone();
-        let result = export_project(&ffmpeg, &project, &req, &runtime, &fonts, move |p| {
-            let st = state_prog.clone();
-            let id = jid_prog.clone();
-            tokio::spawn(async move {
-                {
-                    let mut store = st.store.lock().await;
-                    if let Some(job) = store.export_jobs.get_mut(&id) {
-                        job.progress = p;
+        let state_stage = state_bg.clone();
+        let jid_stage = jid_bg.clone();
+        let result = export_project(
+            &ffmpeg,
+            &project,
+            &req,
+            &runtime,
+            &fonts,
+            Some(nvenc_sem),
+            cancel_rx,
+            move |p| {
+                let st = state_prog.clone();
+                let id = jid_prog.clone();
+                tokio::spawn(async move {
+                    {
+                        let mut store = st.store.lock().await;
+                        if let Some(job) = store.export_jobs.get_mut(&id) {
+                            job.progress = p;
+                        }
                     }
-                }
-                if let Some(ref handle) = st.app_handle {
-                    let _ = handle.emit("export-progress", json!({ "jobId": id, "progress": p }));
-                }
-            });
-        })
+                    if let Some(ref handle) = st.app_handle {
+                        let _ = handle.emit(
+                            "export-progress",
+                            json!({ "sessionId": st.session_id, "jobId": id, "progress": p }),
+                        );
+                        let _ = handle.emit("studio-updated", ());
+                    }
+                });
+            },
+            move |stage| {
+                let st = state_stage.clone();
+                let id = jid_stage.clone();
+                let stage_str = stage.to_string();
+                tokio::spawn(async move {
+                    {
+                        let mut store = st.store.lock().await;
+                        if let Some(job) = store.export_jobs.get_mut(&id) {
+                            if job.state != "cancelled" {
+                                job.state = stage_str.clone();
+                            }
+                        }
+                    }
+                    st.emit_project_updated();
+                });
+            },
+        )
         .await;
 
+        {
+            let mut cancels = state_bg.export_cancels.lock().await;
+            cancels.remove(&jid_bg);
+        }
         {
             let mut store = state_bg.store.lock().await;
             if let Some(job) = store.export_jobs.get_mut(&jid_bg) {
@@ -2549,11 +3141,23 @@ pub async fn start_export_job(state: SharedState, req: ExportRequest) -> Result<
                         job.elapsed_secs = elapsed;
                     }
                     Err(e) => {
-                        job.state = "failed".to_string();
-                        job.message = Some(e.to_string());
+                        let msg = e.to_string();
+                        if job.state != "cancelled" {
+                            if msg.contains("cancelled") {
+                                job.state = "cancelled".to_string();
+                            } else {
+                                job.state = "failed".to_string();
+                            }
+                            job.message = Some(msg);
+                        }
                     }
                 }
             }
+        }
+        {
+            let mut meta = state_bg.session_meta.lock().await;
+            meta.last_active_ms = now_ms();
+            meta.last_action = "Export finished".to_string();
         }
         state_bg.emit_project_updated();
     });

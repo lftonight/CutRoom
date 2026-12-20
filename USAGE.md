@@ -2,17 +2,22 @@
 
 **English** | [简体中文](USAGE.zh-CN.md)
 
-## 1. Launch & Keyboard Shortcuts
+## 1. Launch, Headless CLI & Keyboard Shortcuts
 
-- Run `cutroom.exe` (only ~4.5 MB, portable) or double-click `Launch-CutRoom.bat`.
-- Core shortcuts:
-  - `Space`: Play / Pause
+- **Desktop GUI**: Run `cutroom.exe` (~4.84 MB, portable) or double-click `Launch-CutRoom.bat`.
+- **Headless / Background CLI (for AI Agents & batch scripts)**:
+  - `cutroom.exe --headless --port 0 --port-file worker.json --max-nvenc 3` — pure-Rust zero-window MCP server (~12 MB RAM)
+  - `cutroom.exe --background --port 47920` — starts minimized without stealing focus
+- **Core shortcuts**:
+  - `Space` / `J` `K` `L`: Play / Pause / Shuttle
+  - `←` / `→` / `Home` / `End`: Step 1 frame (`Shift` = 1s) / Jump Start or End
   - `S`: Split clip at playhead (video + linked audio stay in sync)
+  - `Ctrl + D`: Duplicate selected clip immediately after
   - `Delete` / `Shift + Delete`: Delete / Ripple delete (automatically closes gaps)
   - `Ctrl + Z` / `Ctrl + Y`: Undo / Redo (covers both human edits and AI MCP actions)
-  - `I` / `O`: Mark export In / Out range
-  - `M`: Add timeline marker at playhead
-  - `Ctrl + Mouse Wheel`: Zoom timeline in/out
+  - `I` / `O` / `M`: Mark export In / Out range / Add timeline marker
+  - `Alt + L`: Instant toggle between **English** and **简体中文**
+  - `Ctrl + Mouse Wheel`: Zoom timeline in/out (or click **Fit**)
 
 ## 2. Importing & Timeline Editing
 
@@ -35,10 +40,15 @@
 - **Picture-in-Picture (PiP)**: Place an overlay clip on `V2` → click **Bottom-Right PiP** or **Circle Avatar** preset.
 - **Offline Voiceover + Subtitles + BGM Ducking**: Open the **Voice & Captions** tab → enter narration text → pick an offline Windows 11 voice (or configure an OpenAI-compatible TTS endpoint) → generate narration + synchronized `CC` subtitle in one click. Select your `A2` BGM clip and enable **Auto-Duck under A1** (`-14 dB`), or click **Detect & Cut Silences** on any voice track.
 
-## 5. Exporting with NVENC
+## 5. Multi-Format & 4K Export with NVENC Concurrency Gating
 
-Click the white **Export** pill in the top-right corner to choose aspect ratio (`Original`, `9:16 Vertical`, `1:1 Square`, `4:5 Portrait`), resolution (`720p`–`4K`), hardware encoder (`h264_nvenc` / `hevc_nvenc` / `libx264`), loudness target (`-14 / -16 / -23 LUFS`), and burned-in ASS captions.
+Click the white **Export** pill in the top-right corner to choose:
+- **Aspect Ratios**: `Original`, `16:9 Landscape`, `9:16 Vertical`, `3:4 Portrait`, `4:3 Classic`, `4:5 Portrait`, `1:1 Square`, `21:9 Cinema`, or custom `width×height`
+- **Resolutions**: `720p`, `1080p`, `1440p (2K)`, `2160p (4K)`
+- **Containers & Codecs**: `MP4` (`h264_nvenc` / `hevc_nvenc` / `libx264`), `MOV` (`ProRes 422 10-bit` / `HEVC` / `H.264`), `WebM` (`VP9 + Opus`), `MKV`, and `GIF`
+- **Quality Tiers**: `High`, `Web`, and ultrafast `Draft` rough-cut mode, plus loudness targeting (`-14 / -16 / -23 LUFS`), real-time cancel, and burned-in ASS captions.
 
-## 6. AI Agent Automation (42 MCP Tools)
+## 6. Multi-Session Concurrency & AI Agent Automation (53 MCP Tools)
 
-While CutRoom is running, connect any MCP-compatible AI agent to `http://127.0.0.1:47920/mcp` (or use `scripts/mcp-bridge.mjs` for stdio clients). See [`docs/AGENT_GUIDE.md`](docs/AGENT_GUIDE.md) for the full 42-tool API reference and direct PowerShell/Python examples.
+- **Top Multi-Session Tab Bar & Studio Wall**: Click `+` in the top tab bar to open parallel isolated workspaces, or click **Studio Wall** to monitor all concurrent AI Agent jobs side-by-side.
+- **Zero-Click Auto-Launch**: Connect any MCP-compatible AI agent to `http://127.0.0.1:47920/mcp?session=<id>` (or use `scripts/mcp-bridge.mjs --session <id> --headless` for stdio clients — it spawns `cutroom.exe` automatically). See [`docs/AGENT_GUIDE.md`](docs/AGENT_GUIDE.md) for the full **53-tool** API reference and direct PowerShell/Python examples.

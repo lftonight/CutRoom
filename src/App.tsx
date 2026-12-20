@@ -4,10 +4,14 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import {
+  AlertTriangle,
+  Copy,
   FilePlus,
   Film,
   FolderOpen,
+  History,
   Image as ImageIcon,
+  LayoutGrid,
   MousePointer2,
   Music,
   Plus,
@@ -17,7 +21,9 @@ import {
   Sparkles,
   Undo2,
   Upload,
+  X,
 } from "lucide-react";
+import { useI18n } from "./i18n";
 import {
   AgentCursorPayload,
   CaptionStyle,
@@ -29,6 +35,7 @@ import {
   LiveAgentCursor,
   MediaAsset,
   Snapshot,
+  StudioOverview,
   TextStyle,
   Track,
   TrackKind,
@@ -40,6 +47,7 @@ import { PreviewPlayer } from "./components/PreviewPlayer";
 import { PendingAssetDrop, Timeline } from "./components/Timeline";
 import { Inspector } from "./components/Inspector";
 import { ExportModal } from "./components/ExportModal";
+import { StudioWall } from "./components/StudioWall";
 import {
   AgentCursorOverlay,
   buildMultiCursorSwarmDemoSteps,
@@ -47,6 +55,7 @@ import {
 } from "./components/AgentCursorOverlay";
 
 export default function App() {
+  const { lang, setLang, t } = useI18n();
   const [snap, setSnap] = useState<Snapshot | null>(null);
   const [playhead, setPlayhead] = useState<number>(0);
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
@@ -68,12 +77,19 @@ export default function App() {
   const [osDropHover, setOsDropHover] = useState<boolean>(false);
   const [agentCursorsEnabled, setAgentCursorsEnabled] = useState<boolean>(true);
   const [agentCursors, setAgentCursors] = useState<LiveAgentCursor[]>([]);
+  const [editingName, setEditingName] = useState<boolean>(false);
+  const [draftName, setDraftName] = useState<string>("");
+  const [autosaveDismissed, setAutosaveDismissed] = useState<boolean>(false);
+  const [wingetCopied, setWingetCopied] = useState<boolean>(false);
+  const [studioOverview, setStudioOverview] = useState<StudioOverview | null>(null);
+  const [viewMode, setViewMode] = useState<"editor" | "wall">("editor");
 
   const playheadRef = useRef<number>(0);
   const durationRef = useRef<number>(0);
   const pendingDropRef = useRef<PendingAssetDrop | null>(null);
   const demoTimersRef = useRef<number[]>([]);
   const refreshTimerRef = useRef<number | null>(null);
+  const studioTimerRef = useRef<number | null>(null);
 
   const flash = useCallback((msg: string) => {
     setStatusMsg(msg);
@@ -87,6 +103,15 @@ export default function App() {
     durationRef.current = s.duration;
   }, []);
 
+  const refreshStudio = useCallback(async () => {
+    try {
+      const ov = await invoke<StudioOverview>("list_sessions_cmd");
+      setStudioOverview(ov);
+    } catch (e) {
+      console.error("Failed to fetch studio overview:", e);
+    }
+  }, []);
+
   const refresh = useCallback(async () => {
     try {
       const s = await invoke<Snapshot>("get_snapshot");
@@ -98,7 +123,85 @@ export default function App() {
 
   useEffect(() => {
     refresh();
-  }, [refresh]);
+    refreshStudio();
+  }, [refresh, refreshStudio]);
+
+  const handleCreateSession = useCallback(async () => {
+    try {
+      const s = await invoke<Snapshot>("create_session_cmd", {
+        name: null,
+        agentName: null,
+        activate: true,
+      });
+      applySnap(s);
+      setSelectedClipId(null);
+      setSelectedCaptionId(null);
+      setAgentCursors([]);
+      setIsPlaying(false);
+      playheadRef.current = 0;
+      setPlayhead(0);
+      setAutosaveDismissed(false);
+      await refreshStudio();
+      flash(t.flashSessionCreated(s.project.name));
+    } catch (e) {
+      console.error("Failed to create session:", e);
+    }
+  }, [applySnap, refreshStudio, flash, t]);
+
+  const handleSwitchSession = useCallback(
+    async (sessionId: string, openEditor = true) => {
+      try {
+        const s = await invoke<Snapshot>("switch_session_cmd", { sessionId });
+        applySnap(s);
+        setSelectedClipId(null);
+        setSelectedCaptionId(null);
+        setAgentCursors([]);
+        setIsPlaying(false);
+        playheadRef.current = s.playhead || 0;
+        setPlayhead(s.playhead || 0);
+        setAutosaveDismissed(false);
+        if (openEditor) setViewMode("editor");
+        await refreshStudio();
+      } catch (e) {
+        console.error("Failed to switch session:", e);
+      }
+    },
+    [applySnap, refreshStudio]
+  );
+
+  const handleCloseSession = useCallback(
+    async (sessionId: string) => {
+      try {
+        const s = await invoke<Snapshot>("close_session_cmd", { sessionId });
+        applySnap(s);
+        setSelectedClipId(null);
+        setSelectedCaptionId(null);
+        setAgentCursors([]);
+        setIsPlaying(false);
+        playheadRef.current = s.playhead || 0;
+        setPlayhead(s.playhead || 0);
+        await refreshStudio();
+        flash(t.flashSessionClosed);
+      } catch (e) {
+        console.error("Failed to close session:", e);
+      }
+    },
+    [applySnap, refreshStudio, flash, t]
+  );
+
+  const handleCancelSessionExport = useCallback(
+    async (sessionId: string, jobId: string) => {
+      try {
+        await invoke<boolean>("cancel_session_export_cmd", { sessionId, jobId });
+        await refreshStudio();
+        await refresh();
+        flash(t.flashExportCancelled);
+      } catch (e) {
+        console.error("Failed to cancel session export:", e);
+      }
+    },
+    [refreshStudio, refresh, flash, t]
+  );
 
   // Dynamically register @font-face for all local open-source SIL OFL fonts served by CutRoom HTTP server
   useEffect(() => {
@@ -169,7 +272,7 @@ export default function App() {
     setAgentCursorsEnabled(true);
     for (const id of demoTimersRef.current) window.clearTimeout(id);
     demoTimersRef.current = [];
-    const steps = buildMultiCursorSwarmDemoSteps();
+    const steps = buildMultiCursorSwarmDemoSteps(lang);
     for (const step of steps) {
       const tid = window.setTimeout(() => {
         for (const c of step.cursors) {
@@ -178,8 +281,8 @@ export default function App() {
       }, step.delayMs);
       demoTimersRef.current.push(tid);
     }
-    flash("多智能体多鼠标协同演示已启动 (5 Agents)");
-  }, [applyCursorPayload, flash]);
+    flash(t.flashSwarmDemo);
+  }, [applyCursorPayload, flash, lang, t]);
 
   useEffect(() => {
     return () => {
@@ -203,6 +306,9 @@ export default function App() {
     let unlistenPlay: (() => void) | undefined;
     let unlistenCursor: (() => void) | undefined;
     let unlistenCursorClear: (() => void) | undefined;
+    let unlistenLang: (() => void) | undefined;
+    let unlistenStudio: (() => void) | undefined;
+    let unlistenView: (() => void) | undefined;
 
     (async () => {
       unlistenProj = await listen("project-updated", () => {
@@ -211,6 +317,13 @@ export default function App() {
           refreshTimerRef.current = null;
           refresh();
         }, 45);
+      });
+      unlistenStudio = await listen("studio-updated", () => {
+        if (studioTimerRef.current !== null) return;
+        studioTimerRef.current = window.setTimeout(() => {
+          studioTimerRef.current = null;
+          refreshStudio();
+        }, 70);
       });
       unlistenExp = await listen<{ jobId: string; progress: number }>(
         "export-progress",
@@ -246,6 +359,17 @@ export default function App() {
           }
         }
       );
+      unlistenLang = await listen<{ lang?: string }>("set-ui-lang", (ev) => {
+        if (ev.payload?.lang === "en" || ev.payload?.lang === "zh") {
+          setLang(ev.payload.lang);
+        }
+      });
+      unlistenView = await listen<{ mode?: string }>("set-ui-view", (ev) => {
+        if (ev.payload?.mode === "wall" || ev.payload?.mode === "editor") {
+          setViewMode(ev.payload.mode);
+          if (ev.payload.mode === "wall") refreshStudio();
+        }
+      });
     })();
 
     return () => {
@@ -253,13 +377,20 @@ export default function App() {
         window.clearTimeout(refreshTimerRef.current);
         refreshTimerRef.current = null;
       }
+      if (studioTimerRef.current !== null) {
+        window.clearTimeout(studioTimerRef.current);
+        studioTimerRef.current = null;
+      }
       unlistenProj?.();
+      unlistenStudio?.();
       unlistenExp?.();
       unlistenPlay?.();
       unlistenCursor?.();
       unlistenCursorClear?.();
+      unlistenLang?.();
+      unlistenView?.();
     };
-  }, [refresh, applyCursorPayload]);
+  }, [refresh, refreshStudio, applyCursorPayload, setLang]);
 
   // Native Windows Explorer drag-and-drop import (videos, audio, images, .srt)
   useEffect(() => {
@@ -279,22 +410,22 @@ export default function App() {
             const srtFiles = paths.filter((f) => f.toLowerCase().endsWith(".srt"));
             const mediaFiles = paths.filter((f) => !f.toLowerCase().endsWith(".srt"));
             if (mediaFiles.length > 0) {
-              flash(`正在导入拖入的 ${mediaFiles.length} 个媒体文件...`);
+              flash(t.flashDroppedImport(mediaFiles.length));
               try {
                 const s = await invoke<Snapshot>("import_media_files", { paths: mediaFiles });
                 applySnap(s);
-                flash(`成功导入 ${mediaFiles.length} 个素材`);
+                flash(t.flashImported(mediaFiles.length));
               } catch (e) {
-                flash(`导入失败: ${e}`);
+                flash(t.flashImportFail(e));
               }
             }
             for (const srt of srtFiles) {
               try {
                 const s = await invoke<Snapshot>("import_srt_cmd", { path: srt, append: false });
                 applySnap(s);
-                flash(`已导入字幕 (${s.project.captions.length} 条)`);
+                flash(t.flashSrtImported(s.project.captions.length));
               } catch (e) {
-                flash(`SRT 导入失败: ${e}`);
+                flash(t.flashSrtFail(e));
               }
             }
           }
@@ -306,7 +437,7 @@ export default function App() {
     return () => {
       unlistenDrop?.();
     };
-  }, [applySnap, flash]);
+  }, [applySnap, flash, t]);
 
   useEffect(() => {
     if (!isPlaying) return;
@@ -370,15 +501,15 @@ export default function App() {
     if (!picked) return;
     const paths = Array.isArray(picked) ? picked : [picked];
     if (paths.length === 0) return;
-    flash(`正在索引 ${paths.length} 个媒体文件...`);
+    flash(t.flashImporting(paths.length));
     try {
       const s = await invoke<Snapshot>("import_media_files", { paths });
       applySnap(s);
-      flash(`成功导入 ${paths.length} 个素材`);
+      flash(t.flashImported(paths.length));
     } catch (e) {
-      flash(`导入失败: ${e}`);
+      flash(t.flashImportFail(e));
     }
-  }, [flash, applySnap]);
+  }, [flash, applySnap, t]);
 
   const handleImportSrt = useCallback(async () => {
     const chosen = await open({
@@ -389,11 +520,62 @@ export default function App() {
     try {
       const s = await invoke<Snapshot>("import_srt_cmd", { path: chosen, append: false });
       applySnap(s);
-      flash(`已导入 ${s.project.captions.length} 条字幕`);
+      flash(t.flashSrtImported(s.project.captions.length));
     } catch (e) {
-      flash(`SRT 导入失败: ${e}`);
+      flash(t.flashSrtFail(e));
     }
-  }, [flash, applySnap]);
+  }, [flash, applySnap, t]);
+
+  const handleExportSrt = useCallback(async () => {
+    if (!snap || snap.project.captions.length === 0) {
+      flash(t.flashNoCaptions);
+      return;
+    }
+    const chosen = await save({
+      defaultPath: `${snap.project.name || "subtitles"}.srt`,
+      filters: [{ name: "SubRip Subtitle", extensions: ["srt"] }],
+    });
+    if (!chosen) return;
+    try {
+      const count = await invoke<number>("export_srt_cmd", { path: chosen });
+      flash(t.flashSrtExported(count));
+    } catch (e) {
+      flash(t.flashSrtFail(e));
+    }
+  }, [snap, flash, t]);
+
+  const handleRemoveMedia = useCallback(
+    async (asset: MediaAsset) => {
+      try {
+        const s = await invoke<Snapshot>("remove_media_cmd", { assetId: asset.id });
+        applySnap(s);
+        flash(t.flashRemovedMedia(asset.name));
+      } catch (e) {
+        flash(t.flashRemoveMediaFail(e));
+      }
+    },
+    [applySnap, flash, t]
+  );
+
+  const handleDuplicateSelected = useCallback(async () => {
+    if (!selectedClipId) return;
+    try {
+      const s = await invoke<Snapshot>("duplicate_clip_cmd", { clipId: selectedClipId });
+      applySnap(s);
+      flash(t.flashDupClip);
+    } catch (e) {
+      flash(t.flashDupFail(e));
+    }
+  }, [selectedClipId, applySnap, flash, t]);
+
+  const handleCancelExport = useCallback(
+    async (jobId: string) => {
+      await invoke<boolean>("cancel_export_cmd", { jobId });
+      await refresh();
+      flash(t.flashExportCancelled);
+    },
+    [refresh, flash, t]
+  );
 
   const handleAddClip = useCallback(
     async (assetId: string, start?: number, trackRef?: string) => {
@@ -407,10 +589,10 @@ export default function App() {
         });
         applySnap(s);
       } catch (e) {
-        flash(`添加失败: ${e}`);
+        flash(t.flashAddFail(e));
       }
     },
-    [flash, applySnap]
+    [flash, applySnap, t]
   );
 
   // Pointer-based drag from Media Library to Timeline (100% immune to WebView2 HTML5 DnD interception!)
@@ -448,7 +630,7 @@ export default function App() {
           pendingDropRef.current = null;
           if (drop) {
             handleAddClip(asset.id, drop.start, drop.trackId).then(() => {
-              flash(`已拖入 ${drop.trackName} @ ${drop.start.toFixed(2)}s`);
+              flash(t.flashDropped(drop.trackName, drop.start.toFixed(2)));
             });
           }
         }
@@ -457,33 +639,33 @@ export default function App() {
       window.addEventListener("mousemove", onMove);
       window.addEventListener("mouseup", onUp);
     },
-    [handleAddClip, flash]
+    [handleAddClip, flash, t]
   );
 
   const handleSplitAtPlayhead = useCallback(async () => {
     if (!snap) return;
-    const t = playheadRef.current;
+    const tNow = playheadRef.current;
     const candidate =
       snap.project.clips.find(
-        (c) => c.id === selectedClipId && t > c.start + 0.04 && t < c.start + c.duration - 0.04
+        (c) => c.id === selectedClipId && tNow > c.start + 0.04 && tNow < c.start + c.duration - 0.04
       ) ??
       snap.project.clips.find(
-        (c) => t > c.start + 0.04 && t < c.start + c.duration - 0.04
+        (c) => tNow > c.start + 0.04 && tNow < c.start + c.duration - 0.04
       );
     if (!candidate) {
-      flash("请将播放头移至片段内部后再分割");
+      flash(t.flashSplitInside);
       return;
     }
     try {
       const s = await invoke<Snapshot>("split_clip_cmd", {
         clipId: candidate.id,
-        at: t,
+        at: tNow,
       });
       applySnap(s);
     } catch (e) {
-      flash(`分割失败: ${e}`);
+      flash(t.flashSplitFail(e));
     }
-  }, [snap, selectedClipId, flash, applySnap]);
+  }, [snap, selectedClipId, flash, applySnap, t]);
 
   const handleDeleteSelected = useCallback(
     async (ripple: boolean) => {
@@ -502,10 +684,10 @@ export default function App() {
         applySnap(s);
         setSelectedClipId(null);
       } catch (e) {
-        flash(`删除失败: ${e}`);
+        flash(t.flashDeleteFail(e));
       }
     },
-    [selectedClipId, selectedCaptionId, flash, applySnap]
+    [selectedClipId, selectedCaptionId, flash, applySnap, t]
   );
 
   const handleUndo = useCallback(async () => {
@@ -527,11 +709,11 @@ export default function App() {
     if (!target) return;
     try {
       applySnap(await invoke<Snapshot>("save_project_cmd", { path: target }));
-      flash("工程已保存");
+      flash(t.flashSaved);
     } catch (e) {
-      flash(`保存失败: ${e}`);
+      flash(t.flashSaveFail(e));
     }
-  }, [snap, flash, applySnap]);
+  }, [snap, flash, applySnap, t]);
 
   const handleOpenProject = useCallback(async () => {
     const chosen = await open({
@@ -540,22 +722,52 @@ export default function App() {
     });
     if (!chosen || Array.isArray(chosen)) return;
     try {
-      applySnap(await invoke<Snapshot>("load_project_cmd", { path: chosen }));
+      const s = await invoke<Snapshot>("load_project_cmd", { path: chosen });
+      applySnap(s);
       seek(0);
-      flash("工程已打开");
+      flash(t.flashOpened(s.project.name));
     } catch (e) {
-      flash(`打开失败: ${e}`);
+      flash(t.flashOpenFail(e));
     }
-  }, [flash, seek, applySnap]);
+  }, [flash, seek, applySnap, t]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      const fps = Math.max(1, snap?.project.fps ?? 30);
+      const frame = 1 / fps;
 
       if (e.code === "Space") {
         e.preventDefault();
         setIsPlaying((p) => !p);
+      } else if (e.key.toLowerCase() === "k" && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        setIsPlaying(false);
+      } else if (e.key.toLowerCase() === "l" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        setIsPlaying(true);
+      } else if (e.key.toLowerCase() === "j" && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        setIsPlaying(false);
+        seek(Math.max(0, playheadRef.current - 1.0));
+      } else if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        setIsPlaying(false);
+        seek(Math.max(0, playheadRef.current - (e.shiftKey ? 1.0 : frame)));
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        setIsPlaying(false);
+        seek(playheadRef.current + (e.shiftKey ? 1.0 : frame));
+      } else if (e.key === "Home") {
+        e.preventDefault();
+        seek(0);
+      } else if (e.key === "End") {
+        e.preventDefault();
+        seek(durationRef.current);
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "d") {
+        e.preventDefault();
+        handleDuplicateSelected();
       } else if (e.key.toLowerCase() === "s" && !e.ctrlKey && !e.metaKey) {
         e.preventDefault();
         handleSplitAtPlayhead();
@@ -592,7 +804,17 @@ export default function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [handleSplitAtPlayhead, handleDeleteSelected, handleUndo, handleRedo, handleSaveProject, snap, applySnap]);
+  }, [
+    handleSplitAtPlayhead,
+    handleDuplicateSelected,
+    handleDeleteSelected,
+    handleUndo,
+    handleRedo,
+    handleSaveProject,
+    seek,
+    snap,
+    applySnap,
+  ]);
 
   const selectedClip = useMemo(
     () => snap?.project.clips.find((c) => c.id === selectedClipId) ?? null,
@@ -636,145 +858,370 @@ export default function App() {
           color: "var(--text-secondary)",
         }}
       >
-        正在初始化 CutRoom Phase 3 硬件与特效引擎...
+        {t.initEngine}
       </div>
     );
   }
 
+  const commitProjectRename = () => {
+    setEditingName(false);
+    const trimmed = draftName.trim();
+    if (trimmed && trimmed !== snap.project.name) {
+      invoke<Snapshot>("set_sequence_cmd", {
+        width: snap.project.width,
+        height: snap.project.height,
+        fps: snap.project.fps,
+        name: trimmed,
+      }).then(applySnap);
+    }
+  };
+
+  const showFfmpegNotice = !snap.runtime.ffmpegPath;
+  const showAutosaveNotice =
+    !showFfmpegNotice &&
+    !!snap.hasAutosave &&
+    !autosaveDismissed &&
+    snap.project.clips.length === 0 &&
+    snap.project.assets.length === 0;
+
+  const sessionsList = studioOverview?.sessions ?? [];
+  const activeSid = studioOverview?.activeSessionId || snap.sessionId || "default";
+
+  const sessionDotColor = (st: string) => {
+    if (st === "exporting") return "#f4f4f5";
+    if (st === "editing") return "#38bdf8";
+    if (st === "done") return "#34d399";
+    if (st === "error") return "#ef4444";
+    return "#52525b";
+  };
+
   return (
     <div className="app-shell">
-      <header className="topbar">
-        <div className="topbar-group">
-          <div className="brand">
+      {/* Row 1: Egolite-Style Multi-Session Studio Chrome */}
+      <div className="session-tabbar">
+        <div className="session-tabbar-left">
+          <div className="brand" style={{ marginRight: 8, flexShrink: 0 }}>
             <div className="brand-mark">C</div>
             <span>CutRoom</span>
           </div>
 
-          <div style={{ width: 1, height: 14, background: "var(--border)", margin: "0 4px" }} />
+          <div className="session-tabs">
+            {sessionsList.map((sess) => {
+              const isActive = viewMode === "editor" && sess.id === activeSid;
+              const expPct =
+                sess.activeExport && sess.activeExport.state === "running"
+                  ? Math.round(sess.activeExport.progress * 100)
+                  : null;
+              return (
+                <div
+                  key={sess.id}
+                  className={`session-tab ${isActive ? "active" : ""}`}
+                  onClick={() => handleSwitchSession(sess.id, true)}
+                  title={`${sess.title} · ${sess.agentName}\n${sess.mcpEndpoint}`}
+                >
+                  <span
+                    className={`studio-dot ${sess.status === "editing" || sess.status === "exporting" ? "is-pulse" : ""}`}
+                    style={{ background: sessionDotColor(sess.status) }}
+                  />
+                  <span className="session-tab-title">{sess.title}</span>
+                  {sess.agentName && sess.agentName !== "Studio" && (
+                    <span className="session-tab-agent">{sess.agentName}</span>
+                  )}
+                  {expPct !== null && (
+                    <span className="session-tab-pct tabular">{expPct}%</span>
+                  )}
+                  {sessionsList.length > 1 && (
+                    <button
+                      className="session-tab-close"
+                      title={t.closeSessionTitle}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleCloseSession(sess.id);
+                      }}
+                    >
+                      <X size={10} />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+            <button
+              className="session-add-btn"
+              title={t.newSessionTitle}
+              onClick={handleCreateSession}
+            >
+              <Plus size={12.5} />
+            </button>
+          </div>
+        </div>
 
+        <div className="session-tabbar-right">
           <button
-            className="btn-icon"
-            title="新建工程"
-            onClick={() => invoke<Snapshot>("new_project_cmd").then(applySnap)}
+            className={`btn-studio-wall ${viewMode === "wall" ? "active" : ""}`}
+            onClick={() => {
+              const next = viewMode === "wall" ? "editor" : "wall";
+              setViewMode(next);
+              if (next === "wall") refreshStudio();
+            }}
           >
-            <FilePlus size={14} />
-          </button>
-          <button className="btn-icon" title="打开工程 (.cutroom)" onClick={handleOpenProject}>
-            <FolderOpen size={14} />
-          </button>
-          <button className="btn-icon" title="保存工程 (Ctrl+S)" onClick={handleSaveProject}>
-            <Save size={14} />
+            <LayoutGrid size={11.5} />
+            <span>
+              {viewMode === "wall"
+                ? t.studioBackEditor
+                : t.studioWallBtn(Math.max(1, sessionsList.length))}
+            </span>
           </button>
 
-          <div style={{ width: 1, height: 14, background: "var(--border)", margin: "0 4px" }} />
+          <div className="lang-switch" title={t.langToggleTitle} role="group" aria-label="Language">
+            <button
+              className={`lang-opt ${lang === "en" ? "active" : ""}`}
+              onClick={() => setLang("en")}
+            >
+              EN
+            </button>
+            <button
+              className={`lang-opt ${lang === "zh" ? "active" : ""}`}
+              onClick={() => setLang("zh")}
+            >
+              中文
+            </button>
+          </div>
 
-          <button className="btn-icon" title="撤销 (Ctrl+Z)" disabled={!snap.canUndo} onClick={handleUndo}>
-            <Undo2 size={14} />
-          </button>
-          <button className="btn-icon" title="重做 (Ctrl+Y)" disabled={!snap.canRedo} onClick={handleRedo}>
-            <Redo2 size={14} />
-          </button>
-        </div>
-
-        <div className="topbar-center">
-          <span style={{ color: "var(--text-primary)", fontWeight: 500 }}>
-            {snap.project.name}
-          </span>
-          <span className="tabular" style={{ fontSize: 10.5, color: "var(--text-muted)" }}>
-            {snap.project.width}×{snap.project.height} · {Math.round(snap.project.fps)}fps
-          </span>
-          {statusMsg && <span className="pill accent">{statusMsg}</span>}
-        </div>
-
-        <div className="topbar-right">
           <span
             className="pill ok"
-            title={snap.runtime.ffmpegPath || "未检测到 FFmpeg"}
+            title={snap.runtime.ffmpegPath || t.ffmpegMissing}
           >
             <span
               style={{
                 width: 6,
                 height: 6,
                 borderRadius: 999,
-                background: snap.runtime.nvencH264 ? "#34d399" : "#71717a",
+                background: snap.runtime.nvencH264
+                  ? "#34d399"
+                  : snap.runtime.ffmpegPath
+                  ? "#a1a1aa"
+                  : "#ef4444",
               }}
             />
-            {snap.runtime.nvencH264 ? "NVENC" : "CPU"}
+            {snap.runtime.nvencH264 ? t.nvencReady : t.cpuMode}
           </span>
-          <button
-            className={`btn-agents-live ${agentCursors.length > 0 ? "has-active" : ""} ${!agentCursorsEnabled ? "is-muted" : ""}`}
-            title={
-              agentCursors.length > 0
-                ? `${agentCursors.length} 个 AI 智能体多鼠标正在协同工作（点击切换显示/隐藏，右键体验演示）`
-                : "多智能体多鼠标协同模式（点击开启演示或切换光标显示）"
-            }
-            onClick={() => {
-              if (agentCursors.length === 0 && agentCursorsEnabled) {
-                runMultiCursorDemo();
-              } else {
-                setAgentCursorsEnabled((v) => !v);
-              }
-            }}
-            onContextMenu={(e) => {
-              e.preventDefault();
-              runMultiCursorDemo();
-            }}
-          >
-            {agentCursors.length > 0 ? (
-              <span className="agent-avatar-stack">
-                {agentCursors.slice(0, 5).map((c) => (
-                  <span
-                    key={c.agentId}
-                    className="agent-avatar-dot"
-                    style={{ background: c.color }}
-                  />
-                ))}
-              </span>
+
+          {viewMode === "editor" && (
+            <button
+              className="btn-export"
+              data-agent-target="btn-export"
+              onClick={() => {
+                setActiveExportJobId(null);
+                setExportOpen(true);
+              }}
+            >
+              <span>{t.exportBtn}</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Row 2: Compact Session Toolbar (only in focused single-session Editor view) */}
+      {viewMode === "editor" && (
+        <header className="topbar">
+          <div className="topbar-group">
+            <button
+              className="btn-icon"
+              title={t.newProject}
+              onClick={() => invoke<Snapshot>("new_project_cmd").then(applySnap)}
+            >
+              <FilePlus size={14} />
+            </button>
+            <button className="btn-icon" title={t.openProject} onClick={handleOpenProject}>
+              <FolderOpen size={14} />
+            </button>
+            <button className="btn-icon" title={t.saveProject} onClick={handleSaveProject}>
+              <Save size={14} />
+            </button>
+
+            <div style={{ width: 1, height: 14, background: "var(--border)", margin: "0 4px" }} />
+
+            <button className="btn-icon" title={t.undo} disabled={!snap.canUndo} onClick={handleUndo}>
+              <Undo2 size={14} />
+            </button>
+            <button className="btn-icon" title={t.redo} disabled={!snap.canRedo} onClick={handleRedo}>
+              <Redo2 size={14} />
+            </button>
+          </div>
+
+          <div className="topbar-center">
+            {editingName ? (
+              <input
+                autoFocus
+                className="project-name-input"
+                value={draftName}
+                onChange={(e) => setDraftName(e.target.value)}
+                onBlur={commitProjectRename}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") commitProjectRename();
+                  if (e.key === "Escape") setEditingName(false);
+                }}
+              />
             ) : (
-              <MousePointer2 size={11} />
+              <button
+                className="project-name-btn"
+                title={t.renameHint}
+                onClick={() => {
+                  setDraftName(snap.project.name);
+                  setEditingName(true);
+                }}
+              >
+                {snap.project.name}
+              </button>
             )}
-            <span className="tabular">
-              {agentCursors.length > 0
-                ? `${agentCursors.length} Agents Live`
-                : agentCursorsEnabled
-                ? "Multi-Cursor"
-                : "Cursors Off"}
+            <span className="tabular" style={{ fontSize: 10.5, color: "var(--text-muted)" }}>
+              {snap.project.width}×{snap.project.height} · {Math.round(snap.project.fps)}fps
             </span>
-          </button>
+            {statusMsg && <span className="pill accent">{statusMsg}</span>}
+          </div>
+
+          <div className="topbar-right">
+            <button
+              className={`btn-agents-live ${agentCursors.length > 0 ? "has-active" : ""} ${!agentCursorsEnabled ? "is-muted" : ""}`}
+              title={
+                agentCursors.length > 0
+                  ? t.multiCursorTitleActive(agentCursors.length)
+                  : t.multiCursorTitleIdle
+              }
+              onClick={() => {
+                if (agentCursors.length === 0 && agentCursorsEnabled) {
+                  runMultiCursorDemo();
+                } else {
+                  setAgentCursorsEnabled((v) => !v);
+                }
+              }}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                runMultiCursorDemo();
+              }}
+            >
+              {agentCursors.length > 0 ? (
+                <span className="agent-avatar-stack">
+                  {agentCursors.slice(0, 5).map((c) => (
+                    <span
+                      key={c.agentId}
+                      className="agent-avatar-dot"
+                      style={{ background: c.color }}
+                    />
+                  ))}
+                </span>
+              ) : (
+                <MousePointer2 size={11} />
+              )}
+              <span className="tabular">
+                {agentCursors.length > 0
+                  ? t.agentsLive(agentCursors.length)
+                  : agentCursorsEnabled
+                  ? t.multiCursor
+                  : t.cursorsOff}
+              </span>
+            </button>
+            <button
+              className="btn-magic"
+              data-agent-target="btn-mcp"
+              title={t.magicMcpTitle(snap.runtime.mcpEndpoint, 53)}
+              onClick={() => setInspectorTab((tab) => (tab === "mcp" ? "inspector" : "mcp"))}
+            >
+              <Sparkles size={11} />
+              <span>Magic MCP</span>
+              <span className="tabular" style={{ opacity: 0.6, fontSize: 10 }}>
+                53
+              </span>
+            </button>
+          </div>
+        </header>
+      )}
+
+      {showFfmpegNotice && (
+        <div className="notice-strip">
+          <div style={{ display: "inline-flex", alignItems: "center", gap: 7 }}>
+            <AlertTriangle size={12.5} color="#a1a1aa" />
+            <span>{t.ffmpegBanner}</span>
+            <code className="tabular" style={{ fontSize: 10.5, color: "#f4f4f5", background: "rgba(255,255,255,0.06)", padding: "1px 6px", borderRadius: 4 }}>
+              winget install Gyan.FFmpeg
+            </code>
+          </div>
           <button
-            className="btn-magic"
-            data-agent-target="btn-mcp"
-            title={`AI Agent MCP 协同服务 (${snap.runtime.mcpEndpoint} · 44个工具)`}
-            onClick={() => setInspectorTab((t) => (t === "mcp" ? "inspector" : "mcp"))}
-          >
-            <Sparkles size={11} />
-            <span>Magic MCP</span>
-            <span className="tabular" style={{ opacity: 0.6, fontSize: 10 }}>
-              44
-            </span>
-          </button>
-          <button
-            className="btn-export"
-            data-agent-target="btn-export"
+            className="pill"
+            style={{ cursor: "pointer" }}
             onClick={() => {
-              setActiveExportJobId(null);
-              setExportOpen(true);
+              navigator.clipboard.writeText("winget install Gyan.FFmpeg").catch(() => {});
+              setWingetCopied(true);
+              setTimeout(() => setWingetCopied(false), 2000);
             }}
           >
-            <span>Export</span>
+            <Copy size={10.5} />
+            <span>{wingetCopied ? t.copiedWinget : t.copyWinget}</span>
           </button>
         </div>
-      </header>
+      )}
 
+      {showAutosaveNotice && (
+        <div className="notice-strip">
+          <div style={{ display: "inline-flex", alignItems: "center", gap: 7 }}>
+            <History size={12.5} color="#a1a1aa" />
+            <span>{t.autosaveBanner}</span>
+          </div>
+          <div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+            <button
+              className="pill accent"
+              style={{ cursor: "pointer" }}
+              onClick={async () => {
+                try {
+                  const s = await invoke<Snapshot>("restore_autosave_cmd");
+                  applySnap(s);
+                  setAutosaveDismissed(true);
+                  flash(t.flashRestoredAutosave);
+                } catch (e) {
+                  flash(t.flashOpenFail(e));
+                }
+              }}
+            >
+              {t.restoreAutosave}
+            </button>
+            <button
+              className="pill"
+              style={{ cursor: "pointer" }}
+              onClick={() => {
+                setAutosaveDismissed(true);
+                invoke("clear_autosave_cmd").catch(() => {});
+              }}
+            >
+              {t.dismiss}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {viewMode === "wall" && studioOverview ? (
+        <StudioWall
+          overview={studioOverview}
+          mediaBaseUrl={snap.runtime.mediaBaseUrl}
+          onInspectSession={(sid) => handleSwitchSession(sid, true)}
+          onCreateSession={handleCreateSession}
+          onCloseSession={handleCloseSession}
+          onCancelSessionExport={handleCancelSessionExport}
+          onOpenInExplorer={(path) => {
+            invoke("open_in_explorer", { path }).catch(() => {});
+          }}
+          onCopySuccess={() => flash(t.flashCopiedMcp)}
+        />
+      ) : (
+      <>
       <div className="workspace-upper">
         <aside className="panel-library" data-agent-target="media-bin">
           <div className="panel-header">
-            <span>MEDIA ({snap.project.assets.length})</span>
+            <span>{t.mediaHeader(snap.project.assets.length)}</span>
             <div style={{ display: "flex", alignItems: "center", gap: 2 }}>
               <button
                 className="btn-icon"
                 style={{ width: 24, height: 24 }}
-                title="导入视频 / 音频 / 图片"
+                title={t.importMediaTitle}
                 onClick={handleImportMedia}
               >
                 <Upload size={13} />
@@ -787,7 +1234,7 @@ export default function App() {
                 <Search size={12} />
                 <input
                   type="text"
-                  placeholder="搜索素材..."
+                  placeholder={t.searchMedia}
                   value={mediaSearch}
                   onChange={(e) => setMediaSearch(e.target.value)}
                 />
@@ -808,9 +1255,9 @@ export default function App() {
                 }}
               >
                 <Upload size={20} style={{ marginBottom: 8, opacity: 0.55 }} />
-                <div style={{ fontWeight: 500, fontSize: 12, marginBottom: 4 }}>导入或直接拖入本地素材</div>
+                <div style={{ fontWeight: 500, fontSize: 12, marginBottom: 4 }}>{t.importEmptyTitle}</div>
                 <div style={{ fontSize: 10.5, color: "var(--text-muted)", lineHeight: 1.5 }}>
-                  MP4 · MOV · MKV · MP3 · WAV · PNG · JPG
+                  {t.importEmptySub}
                 </div>
               </div>
             ) : (
@@ -825,7 +1272,7 @@ export default function App() {
                     style={{
                       opacity: draggingAsset?.asset.id === asset.id ? 0.45 : 1,
                     }}
-                    title={`${asset.name}\n按住左键拖拽到下方轨道，或双击 / 点右上角 + 添加`}
+                    title={t.mediaCardTooltip(asset.name)}
                   >
                     <div className="media-thumb">
                       {asset.thumbPath ? (
@@ -845,12 +1292,22 @@ export default function App() {
                         {formatDurationShort(asset.duration)}
                       </span>
                       <button
+                        className="media-remove-btn"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleRemoveMedia(asset);
+                        }}
+                        title={t.removeMediaTitle}
+                      >
+                        <X size={10} />
+                      </button>
+                      <button
                         className="media-add-btn"
                         onClick={(e) => {
                           e.stopPropagation();
                           handleAddClip(asset.id);
                         }}
-                        title="追加到时间线"
+                        title={t.appendToTimeline}
                       >
                         <Plus size={11} />
                       </button>
@@ -877,7 +1334,7 @@ export default function App() {
           onPickFocusPoint={(fx, fy) => {
             setZoomFocus({ x: fx, y: fy });
             setPickingFocus(false);
-            flash(`已选中放大焦点 (${Math.round(fx * 100)}%, ${Math.round(fy * 100)}%)`);
+            flash(t.flashFocusPicked(Math.round(fx * 100), Math.round(fy * 100)));
           }}
           onTogglePlay={() => setIsPlaying((p) => !p)}
           onSeek={seek}
@@ -933,7 +1390,7 @@ export default function App() {
           onSetMotion={(clipId, motion: ClipMotion | null) =>
             invoke<Snapshot>("set_motion_cmd", { clipId, motion }).then((s) => {
               applySnap(s);
-              flash(motion ? `已套用运镜：${motion.preset}` : "已清除运镜");
+              flash(motion ? t.flashMotionSet(motion.preset) : t.flashMotionCleared);
             })
           }
           onAddSfx={async (sfxId: string) => {
@@ -945,15 +1402,15 @@ export default function App() {
                 gainDb: -2.0,
               });
               applySnap(s);
-              flash("音效已铺入时间线");
+              flash(t.flashSfxAdded);
             } catch (e) {
-              flash(`音效插入失败: ${e}`);
+              flash(t.flashSfxFail(e));
             }
           }}
           onRefreshFonts={() =>
             invoke<Snapshot>("refresh_fonts_cmd").then((s) => {
               applySnap(s);
-              flash(`已扫描 ${s.fonts.length} 款字体`);
+              flash(t.flashFontsRefreshed(s.fonts.length));
             })
           }
           onOpenFontsFolder={() => {
@@ -970,7 +1427,7 @@ export default function App() {
               ease,
             }).then((s) => {
               applySnap(s);
-              flash(`已添加 ${scale.toFixed(1)}x 平滑推拉放大`);
+              flash(t.flashZoomAdded(scale.toFixed(1)));
             })
           }
           onRemoveZoom={(clipId, zoomId) =>
@@ -991,7 +1448,7 @@ export default function App() {
             }).then(applySnap)
           }
           onCutSilences={async (clipId) => {
-            flash("正在检测并剪除静音气口...");
+            flash(t.flashCuttingSilence);
             try {
               const s = await invoke<Snapshot>("cut_silences_cmd", {
                 clipId,
@@ -999,9 +1456,9 @@ export default function App() {
                 minDuration: 0.45,
               });
               applySnap(s);
-              flash("静音气口已自动剪除");
+              flash(t.flashSilenceDone);
             } catch (e) {
-              flash(`去静音失败: ${e}`);
+              flash(t.flashSilenceFail(e));
             }
           }}
           onSetTrackDucking={(trackId, duckUnder, duckDb) =>
@@ -1041,14 +1498,15 @@ export default function App() {
             }).then(applySnap)
           }
           onImportSrt={handleImportSrt}
+          onExportSrt={handleExportSrt}
           onGenerateVoiceover={async (req: TtsRequest) => {
-            flash("正在生成配音...");
+            flash(t.flashTtsStart);
             try {
               const s = await invoke<Snapshot>("generate_voiceover_cmd", { request: req });
               applySnap(s);
-              flash("配音已生成并铺入时间线");
+              flash(t.flashTtsDone);
             } catch (e) {
-              flash(`配音失败: ${e}`);
+              flash(t.flashTtsFail(e));
             }
           }}
           onSetSequence={(width, height, fps, name) =>
@@ -1089,10 +1547,11 @@ export default function App() {
           }).then(applySnap)
         }
         onSplitAtPlayhead={handleSplitAtPlayhead}
+        onDuplicateSelected={handleDuplicateSelected}
         onDeleteSelected={handleDeleteSelected}
         onAddTitle={() =>
           invoke<Snapshot>("add_title_cmd", {
-            text: "CutRoom 动效标题",
+            text: t.defaultTitleText,
             start: playhead,
             duration: 3.0,
             trackRef: null,
@@ -1103,7 +1562,7 @@ export default function App() {
             id: null,
             start: playhead,
             end: playhead + 2.5,
-            text: "在这里输入字幕内容",
+            text: t.defaultCaptionText,
           }).then((s) => {
             applySnap(s);
             const added = s.project.captions.find(
@@ -1116,6 +1575,7 @@ export default function App() {
           })
         }
         onImportSrt={handleImportSrt}
+        onExportSrt={handleExportSrt}
         onToggleCaptionsHidden={() =>
           invoke<Snapshot>("set_caption_style_cmd", {
             style: snap.project.captionStyle,
@@ -1144,6 +1604,8 @@ export default function App() {
           handleAddClip(assetId, start, trackId)
         }
       />
+      </>
+      )}
 
       {/* Floating Ghost Card while dragging an asset from Media Library to Timeline */}
       {draggingAsset && (
@@ -1190,7 +1652,7 @@ export default function App() {
               {draggingAsset.asset.name}
             </div>
             <div className="tabular" style={{ fontSize: 10, color: "#a1a1aa" }}>
-              {formatDurationShort(draggingAsset.asset.duration)} · 拖至轨道松开
+              {t.dragDropGhostSub(formatDurationShort(draggingAsset.asset.duration))}
             </div>
           </div>
         </div>
@@ -1217,12 +1679,15 @@ export default function App() {
           }}
         >
           <Upload size={34} color="#f4f4f5" />
-          <div style={{ fontSize: 15, fontWeight: 600 }}>松开鼠标即可导入视频 / 音频 / 图片 / SRT 字幕</div>
+          <div style={{ fontSize: 15, fontWeight: 600 }}>{t.osDropOverlay}</div>
         </div>
       )}
 
-      {/* Live Multi-Agent Multiplayer Cursors Overlay (v0.5.0) */}
-      <AgentCursorOverlay cursors={agentCursors} enabled={agentCursorsEnabled} />
+      {/* Live Multi-Agent Multiplayer Cursors Overlay (Editor view only so Studio Wall stays unobstructed) */}
+      <AgentCursorOverlay
+        cursors={agentCursors}
+        enabled={agentCursorsEnabled && viewMode === "editor"}
+      />
 
       {exportOpen && (
         <ExportModal
@@ -1235,6 +1700,7 @@ export default function App() {
             setActiveExportJobId(jobId);
             await refresh();
           }}
+          onCancelExport={handleCancelExport}
           onOpenInExplorer={(path) => {
             invoke("open_in_explorer", { path }).catch(() => {});
           }}

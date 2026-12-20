@@ -4,7 +4,9 @@
 
 ![CutRoom Obsidian Darkroom UI](assets/cutroom-ui-preview.png)
 
-CutRoom's frontend is built with **React 19 + TypeScript + Vite** running inside Tauri v2's native Windows WebView2. Its visual design takes direct inspiration from [robbietilton/Editroom](https://github.com/robbietilton/Editroom) and professional finishing suites (DaVinci Resolve / Final Cut Pro): **ultra-restrained obsidian monochrome chrome, zero visual noise, crisp typography, and real-time visual feedback**.
+![CutRoom v0.7.0 Studio Wall — Concurrent Multi-Agent Monitoring](assets/cutroom-studio-wall.png)
+
+CutRoom's frontend is built with **React 19 + TypeScript + Vite** running inside Tauri v2's native Windows WebView2. Its visual design takes direct inspiration from [robbietilton/Editroom](https://github.com/robbietilton/Editroom) and professional finishing suites (DaVinci Resolve / Final Cut Pro), extended in **`v0.7.0`** with an **Egolite-style multi-session tab strip & Studio Wall** for concurrent AI Agent batch workflows: **ultra-restrained obsidian monochrome chrome, zero visual noise, crisp typography, 1-click `EN | 中文` localization, and real-time visual feedback**.
 
 ---
 
@@ -20,12 +22,17 @@ CutRoom's frontend is built with **React 19 + TypeScript + Vite** running inside
 
 ---
 
-## 2. Five Workspace Zones & UX Details
+## 2. Six Workspace Zones & Multi-Session Studio Architecture
 
-### 1) Minimal 3-Column Topbar ([`src/App.tsx`](../src/App.tsx))
-- **Left**: Monochrome `C CutRoom` mark + New / Open / Save / Undo / Redo ghost icon buttons.
-- **Center**: Project title (`Tokyo Night Reel`) + muted sequence spec (`1920×1080 · 30fps`) + transient toast pills.
-- **Right**: Minimal `● NVENC` status dot + **`Multi-Cursor` / `N Agents Live`** multiplayer avatar pill (toggle live cursors or preview the 5-agent swarm demo) + **`✦ Magic MCP 44`** quick toggle + crisp white **`Export`** pill.
+### 0) Egolite-Style Multi-Session Tab Bar & Studio Wall ([`src/App.tsx`](../src/App.tsx), [`src/components/StudioWall.tsx`](../src/components/StudioWall.tsx))
+- **Multi-Session Tab Strip**: Top bar lists every active isolated Agent workspace (`Launch Film 4K · Antigravity`, `Shorts Cut 9:16 · WorkBuddy`, `WeChat 3:4 MOV · Batch #3`, etc.) with live status dots (idle / editing / exporting / done), agent chips, `+` new workspace button, and 1-click close.
+- **Studio Wall (`Studio Wall (N)`)**: Toggle between the active timeline editor and a concurrent darkroom monitoring grid. A single unified monochrome metrics bar reports active sessions, live exports, total clips, **NVENC slot usage (`N / 3`)**, and the base MCP endpoint; below it, equal-height session cards render live video preview frames, clip/caption counts, hardware encoder timing, **`Copy MCP URL`** (pre-bound to `?session=<id>`), and **`Inspect ↗`**.
+- **Instant Bilingual Switcher (`EN | 中文` · `Alt+L`)**: Top-right segmented toggle instantly switches all UI copy, Studio Wall cards, FX/SFX catalogs, export dialogs, and live AI cursor labels between English and Simplified Chinese.
+
+### 1) Editor Utility Row ([`src/App.tsx`](../src/App.tsx))
+- **Left**: New / Open / Save / Undo / Redo ghost icon buttons.
+- **Center**: Inline-editable project title + muted sequence spec (`3840×2160 · 30fps`) + transient toast pills.
+- **Right**: Minimal `● NVENC` status dot + **`Multi-Cursor` / `N Agents Live`** multiplayer avatar pill (toggle live cursors or preview the 5-agent swarm demo) + **`✦ Magic MCP 53`** quick toggle + crisp white **`Export`** pill (supporting MP4 / MOV ProRes 422 / WebM VP9 / MKV / GIF across 720p–4K and 8 aspect ratios).
 
 ### 2) Borderless Searchable `MEDIA` Bin ([`src/App.tsx`](../src/App.tsx))
 - Built-in instant **search filter** for large media bins.

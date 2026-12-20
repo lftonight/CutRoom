@@ -2,6 +2,7 @@ pub mod ffmpeg;
 pub mod fonts;
 pub mod mcp;
 pub mod model;
+pub mod session;
 pub mod sfx;
 pub mod tts;
 
@@ -12,23 +13,25 @@ use crate::mcp::{
     SharedState,
 };
 use crate::model::{
-    built_in_looks, motion_catalog, parse_srt, transition_catalog, CaptionStyle, Clip, ClipMask,
-    ClipMotion, ClipTransform, ColorGrade, EditorStore, ExportJobStatus, ExportRequest, Marker,
-    McpLogEntry, MediaAsset, MotionPresetInfo, Project, RuntimeInfo, SilenceSpan, TextStyle,
-    Track, TrackKind, Transition, TransitionPresetInfo, TtsRequest, VoiceInfo, ZoomMove,
+    built_in_looks, format_srt, has_session_autosave, motion_catalog, parse_srt,
+    session_autosave_path, transition_catalog, write_session_autosave_atomic, CaptionStyle, Clip,
+    ClipMask, ClipMotion, ClipTransform, ColorGrade, ExportJobStatus, ExportRequest, Marker,
+    McpLogEntry, MediaAsset, MotionPresetInfo, Project, RuntimeInfo, SilenceSpan, TextStyle, Track,
+    TrackKind, Transition, TransitionPresetInfo, TtsRequest, VoiceInfo, ZoomMove,
 };
+use crate::session::{CliConfig, StudioManager, StudioOverview};
 use crate::sfx::{sfx_catalog, SfxInfo};
 use crate::tts::{detect_silences, list_available_voices};
 use serde::{Deserialize, Serialize};
-use std::sync::Arc;
+use serde_json::json;
 use tauri::{Manager, State};
 use tokio::net::TcpListener;
-use tokio::sync::Mutex;
 use uuid::Uuid;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
+    pub session_id: String,
     pub project: Project,
     pub playhead: f64,
     pub duration: f64,
@@ -43,6 +46,7 @@ pub struct Snapshot {
     pub export_jobs: Vec<ExportJobStatus>,
     pub mcp_logs: Vec<McpLogEntry>,
     pub looks: Vec<LookPresetInfo>,
+    pub has_autosave: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -55,11 +59,14 @@ pub struct LookPresetInfo {
 
 async fn make_snapshot(state: &SharedState) -> Snapshot {
     let store = state.store.lock().await;
+    let proj_clone = store.project.clone();
+    let sid = state.session_id.clone();
     let mut jobs: Vec<ExportJobStatus> = store.export_jobs.values().cloned().collect();
     jobs.sort_by(|a, b| a.id.cmp(&b.id));
-    Snapshot {
+    let snap = Snapshot {
+        session_id: sid.clone(),
         duration: store.project.duration(),
-        project: store.project.clone(),
+        project: proj_clone.clone(),
         playhead: store.playhead,
         can_undo: !store.undo_stack.is_empty(),
         can_redo: !store.redo_stack.is_empty(),
@@ -79,19 +86,84 @@ async fn make_snapshot(state: &SharedState) -> Snapshot {
                 grade: g,
             })
             .collect(),
-    }
+        has_autosave: has_session_autosave(&sid),
+    };
+    drop(store);
+    tokio::spawn(async move {
+        let _ = tokio::task::spawn_blocking(move || write_session_autosave_atomic(&sid, &proj_clone))
+            .await;
+    });
+    snap
 }
 
 #[tauri::command]
-async fn get_snapshot(state: State<'_, SharedState>) -> Result<Snapshot, String> {
+async fn list_sessions_cmd(studio: State<'_, StudioManager>) -> Result<StudioOverview, String> {
+    Ok(studio.list_overview().await)
+}
+
+#[tauri::command]
+async fn create_session_cmd(
+    name: Option<String>,
+    agent_name: Option<String>,
+    activate: Option<bool>,
+    studio: State<'_, StudioManager>,
+) -> Result<Snapshot, String> {
+    let (sid, state, _) = studio
+        .create_session(None, name.as_deref(), agent_name.as_deref(), None)
+        .await;
+    if activate.unwrap_or(true) {
+        let _ = studio.set_active_session(&sid).await;
+    }
+    Ok(make_snapshot(&state).await)
+}
+
+#[tauri::command]
+async fn switch_session_cmd(
+    session_id: String,
+    studio: State<'_, StudioManager>,
+) -> Result<Snapshot, String> {
+    let state = studio.set_active_session(&session_id).await?;
+    Ok(make_snapshot(&state).await)
+}
+
+#[tauri::command]
+async fn close_session_cmd(
+    session_id: String,
+    studio: State<'_, StudioManager>,
+) -> Result<Snapshot, String> {
+    let next_id = studio.close_session(&session_id).await?;
+    let state = studio
+        .get_session(&next_id)
+        .await
+        .ok_or_else(|| "Active session unavailable".to_string())?;
+    Ok(make_snapshot(&state).await)
+}
+
+#[tauri::command]
+async fn cancel_session_export_cmd(
+    session_id: String,
+    job_id: String,
+    studio: State<'_, StudioManager>,
+) -> Result<bool, String> {
+    let state = studio
+        .get_session(&session_id)
+        .await
+        .ok_or_else(|| format!("Session not found: {session_id}"))?;
+    state.cancel_export_job(&job_id).await
+}
+
+#[tauri::command]
+async fn get_snapshot(studio: State<'_, StudioManager>) -> Result<Snapshot, String> {
+    let (_, state) = studio.active_session().await;
     Ok(make_snapshot(&state).await)
 }
 
 #[tauri::command]
 async fn import_media_files(
     paths: Vec<String>,
-    state: State<'_, SharedState>,
+    studio: State<'_, StudioManager>,
 ) -> Result<Snapshot, String> {
+    let (_, state) = studio.active_session().await;
     let (ffmpeg, ffprobe) = {
         let store = state.store.lock().await;
         (
@@ -134,6 +206,7 @@ async fn import_media_files(
             }
         }
     }
+    studio.emit_studio_updated();
     Ok(make_snapshot(&state).await)
 }
 
@@ -144,12 +217,14 @@ async fn add_clip_cmd(
     track_ref: Option<String>,
     source_start: Option<f64>,
     duration: Option<f64>,
-    state: State<'_, SharedState>,
+    studio: State<'_, StudioManager>,
 ) -> Result<Snapshot, String> {
+    let (_, state) = studio.active_session().await;
     {
         let mut store = state.store.lock().await;
         store.add_clip(&asset_id, start, track_ref.as_deref(), source_start, duration)?;
     }
+    studio.emit_studio_updated();
     Ok(make_snapshot(&state).await)
 }
 
@@ -159,12 +234,14 @@ async fn add_title_cmd(
     start: f64,
     duration: f64,
     track_ref: Option<String>,
-    state: State<'_, SharedState>,
+    studio: State<'_, StudioManager>,
 ) -> Result<Snapshot, String> {
+    let (_, state) = studio.active_session().await;
     {
         let mut store = state.store.lock().await;
         store.add_title(text, start, duration, track_ref.as_deref())?;
     }
+    studio.emit_studio_updated();
     Ok(make_snapshot(&state).await)
 }
 
@@ -173,12 +250,14 @@ async fn move_clip_cmd(
     clip_id: String,
     start: f64,
     track_ref: Option<String>,
-    state: State<'_, SharedState>,
+    studio: State<'_, StudioManager>,
 ) -> Result<Snapshot, String> {
+    let (_, state) = studio.active_session().await;
     {
         let mut store = state.store.lock().await;
         store.move_clip(&clip_id, start, track_ref.as_deref())?;
     }
+    studio.emit_studio_updated();
     Ok(make_snapshot(&state).await)
 }
 
@@ -187,12 +266,14 @@ async fn trim_clip_cmd(
     clip_id: String,
     start: Option<f64>,
     end: Option<f64>,
-    state: State<'_, SharedState>,
+    studio: State<'_, StudioManager>,
 ) -> Result<Snapshot, String> {
+    let (_, state) = studio.active_session().await;
     {
         let mut store = state.store.lock().await;
         store.trim_clip(&clip_id, start, end)?;
     }
+    studio.emit_studio_updated();
     Ok(make_snapshot(&state).await)
 }
 
@@ -200,12 +281,14 @@ async fn trim_clip_cmd(
 async fn split_clip_cmd(
     clip_id: String,
     at: f64,
-    state: State<'_, SharedState>,
+    studio: State<'_, StudioManager>,
 ) -> Result<Snapshot, String> {
+    let (_, state) = studio.active_session().await;
     {
         let mut store = state.store.lock().await;
         store.split_clip(&clip_id, at)?;
     }
+    studio.emit_studio_updated();
     Ok(make_snapshot(&state).await)
 }
 
@@ -213,12 +296,14 @@ async fn split_clip_cmd(
 async fn delete_clips_cmd(
     clip_ids: Vec<String>,
     ripple: bool,
-    state: State<'_, SharedState>,
+    studio: State<'_, StudioManager>,
 ) -> Result<Snapshot, String> {
+    let (_, state) = studio.active_session().await;
     {
         let mut store = state.store.lock().await;
         store.delete_clips(&clip_ids, ripple)?;
     }
+    studio.emit_studio_updated();
     Ok(make_snapshot(&state).await)
 }
 
@@ -226,12 +311,14 @@ async fn delete_clips_cmd(
 async fn remove_range_cmd(
     start: f64,
     end: f64,
-    state: State<'_, SharedState>,
+    studio: State<'_, StudioManager>,
 ) -> Result<Snapshot, String> {
+    let (_, state) = studio.active_session().await;
     {
         let mut store = state.store.lock().await;
         store.remove_range(start, end, None)?;
     }
+    studio.emit_studio_updated();
     Ok(make_snapshot(&state).await)
 }
 
@@ -239,12 +326,14 @@ async fn remove_range_cmd(
 async fn set_speed_cmd(
     clip_id: String,
     speed: f64,
-    state: State<'_, SharedState>,
+    studio: State<'_, StudioManager>,
 ) -> Result<Snapshot, String> {
+    let (_, state) = studio.active_session().await;
     {
         let mut store = state.store.lock().await;
         store.set_speed(&clip_id, speed)?;
     }
+    studio.emit_studio_updated();
     Ok(make_snapshot(&state).await)
 }
 
@@ -252,8 +341,9 @@ async fn set_speed_cmd(
 async fn set_grade_cmd(
     clip_ids: Vec<String>,
     grade: ColorGrade,
-    state: State<'_, SharedState>,
+    studio: State<'_, StudioManager>,
 ) -> Result<Snapshot, String> {
+    let (_, state) = studio.active_session().await;
     {
         let mut store = state.store.lock().await;
         store.set_grade(&clip_ids, grade)?;
@@ -265,8 +355,9 @@ async fn set_grade_cmd(
 async fn set_transform_cmd(
     clip_id: String,
     transform: Option<ClipTransform>,
-    state: State<'_, SharedState>,
+    studio: State<'_, StudioManager>,
 ) -> Result<Snapshot, String> {
+    let (_, state) = studio.active_session().await;
     {
         let mut store = state.store.lock().await;
         store.set_transform(&clip_id, transform)?;
@@ -283,8 +374,9 @@ async fn add_zoom_cmd(
     focus_x: f64,
     focus_y: f64,
     ease: f64,
-    state: State<'_, SharedState>,
+    studio: State<'_, StudioManager>,
 ) -> Result<Snapshot, String> {
+    let (_, state) = studio.active_session().await;
     {
         let mut store = state.store.lock().await;
         store.add_zoom(
@@ -307,8 +399,9 @@ async fn add_zoom_cmd(
 async fn remove_zoom_cmd(
     clip_id: String,
     zoom_id: Option<String>,
-    state: State<'_, SharedState>,
+    studio: State<'_, StudioManager>,
 ) -> Result<Snapshot, String> {
+    let (_, state) = studio.active_session().await;
     {
         let mut store = state.store.lock().await;
         store.remove_zoom(&clip_id, zoom_id.as_deref())?;
@@ -320,8 +413,9 @@ async fn remove_zoom_cmd(
 async fn set_mask_cmd(
     clip_id: String,
     mask: Option<ClipMask>,
-    state: State<'_, SharedState>,
+    studio: State<'_, StudioManager>,
 ) -> Result<Snapshot, String> {
+    let (_, state) = studio.active_session().await;
     {
         let mut store = state.store.lock().await;
         store.set_mask(&clip_id, mask)?;
@@ -335,24 +429,28 @@ async fn upsert_caption_cmd(
     start: f64,
     end: f64,
     text: String,
-    state: State<'_, SharedState>,
+    studio: State<'_, StudioManager>,
 ) -> Result<Snapshot, String> {
+    let (_, state) = studio.active_session().await;
     {
         let mut store = state.store.lock().await;
         store.upsert_caption(id, start, end, text);
     }
+    studio.emit_studio_updated();
     Ok(make_snapshot(&state).await)
 }
 
 #[tauri::command]
 async fn delete_caption_cmd(
     id: String,
-    state: State<'_, SharedState>,
+    studio: State<'_, StudioManager>,
 ) -> Result<Snapshot, String> {
+    let (_, state) = studio.active_session().await;
     {
         let mut store = state.store.lock().await;
         store.delete_caption(&id);
     }
+    studio.emit_studio_updated();
     Ok(make_snapshot(&state).await)
 }
 
@@ -360,8 +458,9 @@ async fn delete_caption_cmd(
 async fn set_caption_style_cmd(
     style: CaptionStyle,
     hidden: Option<bool>,
-    state: State<'_, SharedState>,
+    studio: State<'_, StudioManager>,
 ) -> Result<Snapshot, String> {
+    let (_, state) = studio.active_session().await;
     {
         let mut store = state.store.lock().await;
         store.set_captions(None, Some(style), false, hidden);
@@ -373,8 +472,9 @@ async fn set_caption_style_cmd(
 async fn import_srt_cmd(
     path: String,
     append: bool,
-    state: State<'_, SharedState>,
+    studio: State<'_, StudioManager>,
 ) -> Result<Snapshot, String> {
+    let (_, state) = studio.active_session().await;
     let text = tokio::fs::read_to_string(&path)
         .await
         .map_err(|e| format!("Failed to read SRT: {e}"))?;
@@ -383,24 +483,26 @@ async fn import_srt_cmd(
         let mut store = state.store.lock().await;
         store.set_captions(Some(parsed), None, append, Some(false));
     }
+    studio.emit_studio_updated();
     Ok(make_snapshot(&state).await)
 }
 
 #[tauri::command]
 async fn generate_voiceover_cmd(
     request: TtsRequest,
-    state: State<'_, SharedState>,
+    studio: State<'_, StudioManager>,
 ) -> Result<Snapshot, String> {
+    let (_, state) = studio.active_session().await;
     let _ = generate_and_place_voiceover(&state, request).await?;
+    studio.emit_studio_updated();
     Ok(make_snapshot(&state).await)
 }
 
-#[tauri::command]
-async fn detect_silences_cmd(
-    clip_id: String,
+async fn detect_silences_inner(
+    clip_id: &str,
     noise_db: f64,
     min_duration: f64,
-    state: State<'_, SharedState>,
+    state: &SharedState,
 ) -> Result<Vec<SilenceSpan>, String> {
     let (ffmpeg, path, c_start, c_src, c_spd, c_dur) = {
         let store = state.store.lock().await;
@@ -417,7 +519,14 @@ async fn detect_silences_cmd(
             .ok_or("Clip not found")?;
         let aid = clip.asset_id.as_deref().ok_or("Clip has no audio source")?;
         let asset = store.project.asset(aid).ok_or("Asset not found")?;
-        (ff, asset.path.clone(), clip.start, clip.source_start, clip.speed, clip.duration)
+        (
+            ff,
+            asset.path.clone(),
+            clip.start,
+            clip.source_start,
+            clip.speed,
+            clip.duration,
+        )
     };
 
     let raw = detect_silences(&ffmpeg, &path, noise_db, min_duration)
@@ -440,19 +549,29 @@ async fn detect_silences_cmd(
 }
 
 #[tauri::command]
+async fn detect_silences_cmd(
+    clip_id: String,
+    noise_db: f64,
+    min_duration: f64,
+    studio: State<'_, StudioManager>,
+) -> Result<Vec<SilenceSpan>, String> {
+    let (_, state) = studio.active_session().await;
+    detect_silences_inner(&clip_id, noise_db, min_duration, &state).await
+}
+
+#[tauri::command]
 async fn cut_silences_cmd(
     clip_id: String,
     noise_db: f64,
     min_duration: f64,
-    state: State<'_, SharedState>,
+    studio: State<'_, StudioManager>,
 ) -> Result<Snapshot, String> {
-    let spans = detect_silences_cmd(clip_id, noise_db, min_duration, state.clone()).await?;
+    let (_, state) = studio.active_session().await;
+    let spans = detect_silences_inner(&clip_id, noise_db, min_duration, &state).await?;
     {
         let mut store = state.store.lock().await;
-        // Cut from latest to earliest so timestamps remain valid
         for sp in spans.into_iter().rev() {
             if sp.duration >= min_duration {
-                // Keep a tiny 0.08s breathing pad on each side so speech sounds natural!
                 let cut_s = sp.start + 0.08;
                 let cut_e = sp.end - 0.08;
                 if cut_e > cut_s + 0.12 {
@@ -461,6 +580,7 @@ async fn cut_silences_cmd(
             }
         }
     }
+    studio.emit_studio_updated();
     Ok(make_snapshot(&state).await)
 }
 
@@ -470,8 +590,9 @@ async fn set_audio_cmd(
     gain_db: Option<f64>,
     fade_in: Option<f64>,
     fade_out: Option<f64>,
-    state: State<'_, SharedState>,
+    studio: State<'_, StudioManager>,
 ) -> Result<Snapshot, String> {
+    let (_, state) = studio.active_session().await;
     {
         let mut store = state.store.lock().await;
         store.set_audio(&clip_id, gain_db, fade_in, fade_out)?;
@@ -483,8 +604,9 @@ async fn set_audio_cmd(
 async fn set_transition_cmd(
     clip_id: String,
     transition: Option<Transition>,
-    state: State<'_, SharedState>,
+    studio: State<'_, StudioManager>,
 ) -> Result<Snapshot, String> {
+    let (_, state) = studio.active_session().await;
     {
         let mut store = state.store.lock().await;
         store.set_transition(&clip_id, transition)?;
@@ -496,8 +618,9 @@ async fn set_transition_cmd(
 async fn set_motion_cmd(
     clip_id: String,
     motion: Option<ClipMotion>,
-    state: State<'_, SharedState>,
+    studio: State<'_, StudioManager>,
 ) -> Result<Snapshot, String> {
+    let (_, state) = studio.active_session().await;
     {
         let mut store = state.store.lock().await;
         store.set_motion(&clip_id, motion)?;
@@ -511,8 +634,9 @@ async fn add_sfx_cmd(
     start: Option<f64>,
     track_ref: Option<String>,
     gain_db: Option<f64>,
-    state: State<'_, SharedState>,
+    studio: State<'_, StudioManager>,
 ) -> Result<Snapshot, String> {
+    let (_, state) = studio.active_session().await;
     let _ = insert_sfx_into_timeline(
         &state,
         &sfx_id,
@@ -521,12 +645,18 @@ async fn add_sfx_cmd(
         gain_db.unwrap_or(-2.0),
     )
     .await?;
+    studio.emit_studio_updated();
     Ok(make_snapshot(&state).await)
 }
 
 #[tauri::command]
-async fn refresh_fonts_cmd(state: State<'_, SharedState>) -> Result<Snapshot, String> {
+async fn refresh_fonts_cmd(studio: State<'_, StudioManager>) -> Result<Snapshot, String> {
     let fresh = discover_fonts();
+    {
+        let mut shared_fonts = studio.fonts.lock().await;
+        *shared_fonts = fresh.clone();
+    }
+    let (_, state) = studio.active_session().await;
     {
         let mut store = state.store.lock().await;
         store.fonts = fresh;
@@ -548,8 +678,9 @@ async fn open_fonts_folder() -> Result<(), String> {
 async fn set_title_style_cmd(
     clip_id: String,
     style: TextStyle,
-    state: State<'_, SharedState>,
+    studio: State<'_, StudioManager>,
 ) -> Result<Snapshot, String> {
+    let (_, state) = studio.active_session().await;
     {
         let mut store = state.store.lock().await;
         store.set_title_style(&clip_id, style)?;
@@ -558,7 +689,8 @@ async fn set_title_style_cmd(
 }
 
 #[tauri::command]
-async fn add_track_cmd(kind: TrackKind, state: State<'_, SharedState>) -> Result<Snapshot, String> {
+async fn add_track_cmd(kind: TrackKind, studio: State<'_, StudioManager>) -> Result<Snapshot, String> {
+    let (_, state) = studio.active_session().await;
     {
         let mut store = state.store.lock().await;
         store.add_track(kind);
@@ -583,8 +715,9 @@ struct SetTrackArgs {
 #[tauri::command]
 async fn set_track_cmd(
     args: SetTrackArgs,
-    state: State<'_, SharedState>,
+    studio: State<'_, StudioManager>,
 ) -> Result<Snapshot, String> {
+    let (_, state) = studio.active_session().await;
     {
         let mut store = state.store.lock().await;
         store.set_track(
@@ -608,12 +741,14 @@ async fn set_sequence_cmd(
     height: Option<u32>,
     fps: Option<f64>,
     name: Option<String>,
-    state: State<'_, SharedState>,
+    studio: State<'_, StudioManager>,
 ) -> Result<Snapshot, String> {
+    let (_, state) = studio.active_session().await;
     {
         let mut store = state.store.lock().await;
         store.set_sequence(width, height, fps, name);
     }
+    studio.emit_studio_updated();
     Ok(make_snapshot(&state).await)
 }
 
@@ -622,8 +757,9 @@ async fn set_marker_cmd(
     time: f64,
     label: String,
     color: Option<String>,
-    state: State<'_, SharedState>,
+    studio: State<'_, StudioManager>,
 ) -> Result<Snapshot, String> {
+    let (_, state) = studio.active_session().await;
     {
         let mut store = state.store.lock().await;
         store.set_marker(time, label, color);
@@ -635,8 +771,9 @@ async fn set_marker_cmd(
 async fn set_in_out_cmd(
     in_point: Option<f64>,
     out_point: Option<f64>,
-    state: State<'_, SharedState>,
+    studio: State<'_, StudioManager>,
 ) -> Result<Snapshot, String> {
+    let (_, state) = studio.active_session().await;
     {
         let mut store = state.store.lock().await;
         store.set_in_out(in_point, out_point);
@@ -645,32 +782,41 @@ async fn set_in_out_cmd(
 }
 
 #[tauri::command]
-async fn set_playhead_cmd(time: f64, state: State<'_, SharedState>) -> Result<(), String> {
+async fn set_playhead_cmd(time: f64, studio: State<'_, StudioManager>) -> Result<(), String> {
+    let (_, state) = studio.active_session().await;
     let mut store = state.store.lock().await;
     store.playhead = time.max(0.0);
     Ok(())
 }
 
 #[tauri::command]
-async fn undo_cmd(state: State<'_, SharedState>) -> Result<Snapshot, String> {
+async fn undo_cmd(studio: State<'_, StudioManager>) -> Result<Snapshot, String> {
+    let (_, state) = studio.active_session().await;
     {
         let mut store = state.store.lock().await;
         store.undo();
     }
+    studio.emit_studio_updated();
     Ok(make_snapshot(&state).await)
 }
 
 #[tauri::command]
-async fn redo_cmd(state: State<'_, SharedState>) -> Result<Snapshot, String> {
+async fn redo_cmd(studio: State<'_, StudioManager>) -> Result<Snapshot, String> {
+    let (_, state) = studio.active_session().await;
     {
         let mut store = state.store.lock().await;
         store.redo();
     }
+    studio.emit_studio_updated();
     Ok(make_snapshot(&state).await)
 }
 
 #[tauri::command]
-async fn save_project_cmd(path: String, state: State<'_, SharedState>) -> Result<Snapshot, String> {
+async fn save_project_cmd(
+    path: String,
+    studio: State<'_, StudioManager>,
+) -> Result<Snapshot, String> {
+    let (_, state) = studio.active_session().await;
     let json_text = {
         let mut store = state.store.lock().await;
         store.project.file_path = Some(path.clone());
@@ -683,7 +829,11 @@ async fn save_project_cmd(path: String, state: State<'_, SharedState>) -> Result
 }
 
 #[tauri::command]
-async fn load_project_cmd(path: String, state: State<'_, SharedState>) -> Result<Snapshot, String> {
+async fn load_project_cmd(
+    path: String,
+    studio: State<'_, StudioManager>,
+) -> Result<Snapshot, String> {
+    let (_, state) = studio.active_session().await;
     let text = tokio::fs::read_to_string(&path)
         .await
         .map_err(|e| format!("Failed to read project: {e}"))?;
@@ -696,26 +846,109 @@ async fn load_project_cmd(path: String, state: State<'_, SharedState>) -> Result
         store.project = proj;
         store.playhead = 0.0;
     }
+    studio.emit_studio_updated();
     Ok(make_snapshot(&state).await)
 }
 
 #[tauri::command]
-async fn new_project_cmd(state: State<'_, SharedState>) -> Result<Snapshot, String> {
+async fn new_project_cmd(studio: State<'_, StudioManager>) -> Result<Snapshot, String> {
+    let (_, state) = studio.active_session().await;
     {
         let mut store = state.store.lock().await;
         store.push_undo();
         store.project = Project::default();
         store.playhead = 0.0;
     }
+    studio.emit_studio_updated();
     Ok(make_snapshot(&state).await)
 }
 
 #[tauri::command]
 async fn start_export_cmd(
     request: ExportRequest,
-    state: State<'_, SharedState>,
+    studio: State<'_, StudioManager>,
 ) -> Result<String, String> {
-    start_export_job((*state).clone(), request).await
+    let (_, state) = studio.active_session().await;
+    start_export_job(state, request).await
+}
+
+#[tauri::command]
+async fn cancel_export_cmd(
+    job_id: String,
+    studio: State<'_, StudioManager>,
+) -> Result<bool, String> {
+    let (_, state) = studio.active_session().await;
+    state.cancel_export_job(&job_id).await
+}
+
+#[tauri::command]
+async fn remove_media_cmd(
+    asset_id: String,
+    studio: State<'_, StudioManager>,
+) -> Result<Snapshot, String> {
+    let (_, state) = studio.active_session().await;
+    {
+        let mut store = state.store.lock().await;
+        store.remove_asset(&asset_id)?;
+    }
+    studio.emit_studio_updated();
+    Ok(make_snapshot(&state).await)
+}
+
+#[tauri::command]
+async fn duplicate_clip_cmd(
+    clip_id: String,
+    studio: State<'_, StudioManager>,
+) -> Result<Snapshot, String> {
+    let (_, state) = studio.active_session().await;
+    {
+        let mut store = state.store.lock().await;
+        store.duplicate_clip(&clip_id)?;
+    }
+    studio.emit_studio_updated();
+    Ok(make_snapshot(&state).await)
+}
+
+#[tauri::command]
+async fn export_srt_cmd(
+    path: String,
+    studio: State<'_, StudioManager>,
+) -> Result<usize, String> {
+    let (_, state) = studio.active_session().await;
+    let (srt_text, count) = {
+        let store = state.store.lock().await;
+        (format_srt(&store.project.captions), store.project.captions.len())
+    };
+    tokio::fs::write(&path, srt_text.as_bytes())
+        .await
+        .map_err(|e| format!("Failed to write SRT: {e}"))?;
+    Ok(count)
+}
+
+#[tauri::command]
+async fn restore_autosave_cmd(studio: State<'_, StudioManager>) -> Result<Snapshot, String> {
+    let (sid, state) = studio.active_session().await;
+    let path = session_autosave_path(&sid);
+    let text = tokio::fs::read_to_string(&path)
+        .await
+        .map_err(|e| format!("No autosave found: {e}"))?;
+    let proj: Project =
+        serde_json::from_str(&text).map_err(|e| format!("Invalid autosave JSON: {e}"))?;
+    {
+        let mut store = state.store.lock().await;
+        store.push_undo();
+        store.project = proj;
+        store.playhead = 0.0;
+    }
+    studio.emit_studio_updated();
+    Ok(make_snapshot(&state).await)
+}
+
+#[tauri::command]
+async fn clear_autosave_cmd(studio: State<'_, StudioManager>) -> Result<(), String> {
+    let (sid, _) = studio.active_session().await;
+    let _ = tokio::fs::remove_file(session_autosave_path(&sid)).await;
+    Ok(())
 }
 
 #[tauri::command]
@@ -732,14 +965,95 @@ async fn open_in_explorer(path: String) -> Result<(), String> {
 #[allow(dead_code)]
 fn _keep_types(_c: Clip, _t: Track, _m: Marker) {}
 
+fn write_port_file(port_file: &str, actual_port: u16, headless: bool) {
+    let info = json!({
+        "ok": true,
+        "version": "0.7.0",
+        "pid": std::process::id(),
+        "port": actual_port,
+        "headless": headless,
+        "healthUrl": format!("http://127.0.0.1:{actual_port}/health"),
+        "mcpEndpoint": format!("http://127.0.0.1:{actual_port}/mcp"),
+        "sessionsUrl": format!("http://127.0.0.1:{actual_port}/sessions")
+    });
+    let p = std::path::Path::new(port_file);
+    if let Some(parent) = p.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let tmp = p.with_extension("json.tmp");
+    if let Ok(txt) = serde_json::to_string_pretty(&info) {
+        if std::fs::write(&tmp, txt.as_bytes()).is_ok() {
+            let _ = std::fs::rename(&tmp, p).or_else(|_| {
+                std::fs::copy(&tmp, p).map(|_| ())?;
+                let _ = std::fs::remove_file(&tmp);
+                Ok::<(), std::io::Error>(())
+            });
+        }
+    }
+}
+
+async fn bind_studio_listener(cfg: &CliConfig) -> TcpListener {
+    let target_addr = format!("127.0.0.1:{}", cfg.port);
+    match TcpListener::bind(&target_addr).await {
+        Ok(l) => l,
+        Err(e) => {
+            if cfg.port_explicit && cfg.port != 0 {
+                panic!("Failed to bind requested loopback port {}: {e}", cfg.port);
+            }
+            TcpListener::bind("127.0.0.1:0")
+                .await
+                .expect("Failed to bind fallback loopback port")
+        }
+    }
+}
+
+/// Pure-Rust headless Studio Server mode (`cutroom.exe --headless [--port N] [--port-file path]`)
+/// Zero WebView2 RAM (~15 MB), zero GUI window, ideal for batch AI agents & CI farms.
+fn run_headless(cfg: CliConfig) {
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("Failed to create tokio runtime for headless CutRoom");
+
+    rt.block_on(async move {
+        let listener = bind_studio_listener(&cfg).await;
+        let actual_port = listener.local_addr().unwrap().port();
+        let runtime_info = detect_runtime(actual_port);
+        let voices = list_available_voices();
+        let fonts = discover_fonts();
+        let studio = StudioManager::new(
+            runtime_info,
+            voices,
+            fonts,
+            None,
+            cfg.max_nvenc,
+            true,
+            cfg.initial_session_name.clone(),
+        );
+        if let Some(ref pf) = cfg.port_file {
+            write_port_file(pf, actual_port, true);
+        }
+        let router = build_router(studio);
+        let _ = axum::serve(listener, router).await;
+    });
+}
+
 pub fn run() {
+    let cfg = CliConfig::from_env_and_args();
+    if cfg.headless {
+        run_headless(cfg);
+        return;
+    }
+
+    let bg_mode = cfg.background;
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .setup(|app| {
+        .setup(move |app| {
             let handle = app.handle().clone();
-            let (port_tx, port_rx) = std::sync::mpsc::channel::<(u16, Arc<Mutex<EditorStore>>)>();
+            let (studio_tx, studio_rx) = std::sync::mpsc::channel::<StudioManager>();
 
             let handle_for_server = handle.clone();
+            let cfg_server = cfg.clone();
             std::thread::spawn(move || {
                 let rt = tokio::runtime::Builder::new_multi_thread()
                     .enable_all()
@@ -747,40 +1061,50 @@ pub fn run() {
                     .expect("Failed to create tokio runtime for CutRoom server");
 
                 rt.block_on(async move {
-                    let listener = match TcpListener::bind("127.0.0.1:47920").await {
-                        Ok(l) => l,
-                        Err(_) => TcpListener::bind("127.0.0.1:0")
-                            .await
-                            .expect("Failed to bind loopback port"),
-                    };
+                    let listener = bind_studio_listener(&cfg_server).await;
                     let actual_port = listener.local_addr().unwrap().port();
                     let runtime_info = detect_runtime(actual_port);
                     let voices = list_available_voices();
                     let fonts = discover_fonts();
-                    let store = Arc::new(Mutex::new(EditorStore::new(runtime_info, voices, fonts)));
-                    let _ = port_tx.send((actual_port, store.clone()));
-
-                    let shared = SharedState {
-                        store,
-                        app_handle: Some(handle_for_server),
-                    };
-                    let router = build_router(shared);
+                    let studio = StudioManager::new(
+                        runtime_info,
+                        voices,
+                        fonts,
+                        Some(handle_for_server),
+                        cfg_server.max_nvenc,
+                        false,
+                        cfg_server.initial_session_name.clone(),
+                    );
+                    if let Some(ref pf) = cfg_server.port_file {
+                        write_port_file(pf, actual_port, false);
+                    }
+                    let _ = studio_tx.send(studio.clone());
+                    let router = build_router(studio);
                     let _ = axum::serve(listener, router).await;
                 });
             });
 
-            let (_port, store) = port_rx
+            let studio = studio_rx
                 .recv()
-                .expect("Failed to start CutRoom local HTTP/MCP server");
+                .expect("Failed to start CutRoom Studio HTTP/MCP server");
 
-            app.manage(SharedState {
-                store,
-                app_handle: Some(handle),
-            });
+            app.manage(studio);
+
+            // If launched with --background / --minimized by an AI Agent, keep out of the user's way
+            if bg_mode {
+                if let Some(win) = app.get_webview_window("main") {
+                    let _ = win.minimize();
+                }
+            }
 
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            list_sessions_cmd,
+            create_session_cmd,
+            switch_session_cmd,
+            close_session_cmd,
+            cancel_session_export_cmd,
             get_snapshot,
             import_media_files,
             add_clip_cmd,
@@ -822,6 +1146,12 @@ pub fn run() {
             load_project_cmd,
             new_project_cmd,
             start_export_cmd,
+            cancel_export_cmd,
+            remove_media_cmd,
+            duplicate_clip_cmd,
+            export_srt_cmd,
+            restore_autosave_cmd,
+            clear_autosave_cmd,
             open_in_explorer,
         ])
         .run(tauri::generate_context!())

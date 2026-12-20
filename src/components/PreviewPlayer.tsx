@@ -24,6 +24,7 @@ import {
   formatTimecode,
   resolveFontFamily,
 } from "../types";
+import { useI18n } from "../i18n";
 
 interface PreviewPlayerProps {
   project: Project;
@@ -376,6 +377,7 @@ export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
   onSetOutPoint,
   onAddMarker,
 }) => {
+  const { t } = useI18n();
   const frameRef = useRef<HTMLDivElement | null>(null);
 
   const visibleVideoTracks = useMemo(
@@ -479,7 +481,7 @@ export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
             aspectRatio: `${project.width} / ${project.height}`,
             width:
               aspectRatio >= 1
-                ? "min(100%, calc((100vh - 455px) * 1.77))"
+                ? "min(100%, calc((100vh - 488px) * 1.77))"
                 : "auto",
             height: aspectRatio >= 1 ? "auto" : "100%",
             maxWidth: "100%",
@@ -647,8 +649,8 @@ export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                 }}
               >
                 {project.clips.length === 0
-                  ? "导入本地视频或使用右侧「配音 · 字幕」快速开始剪辑"
-                  : "当前时间点无画面"}
+                  ? t.previewEmptyNoClips
+                  : t.previewEmptyNoFrame}
               </div>
             )}
 
@@ -684,12 +686,14 @@ export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                   padding: st.bgBox ? "6px 14px" : undefined,
                   borderRadius: st.bgBox ? 8 : undefined,
                   background: st.bgBox ? `${st.bgColor}b0` : undefined,
-                  textShadow: st.shadow
-                    ? "0 2px 10px rgba(0,0,0,0.85)"
-                    : undefined,
-                  WebkitTextStroke: st.outline
-                    ? "1.1px rgba(0,0,0,0.85)"
-                    : undefined,
+                  textShadow: [
+                    st.outline
+                      ? "-1px -1px 0 rgba(0,0,0,0.88), 1px -1px 0 rgba(0,0,0,0.88), -1px 1px 0 rgba(0,0,0,0.88), 1px 1px 0 rgba(0,0,0,0.88)"
+                      : "",
+                    st.shadow ? "0 2px 10px rgba(0,0,0,0.85)" : "",
+                  ]
+                    .filter(Boolean)
+                    .join(", ") || undefined,
                 }}
               >
                 {anim.visibleText}
@@ -767,7 +771,7 @@ export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                 pointerEvents: "none",
               }}
             >
-              <Crosshair size={14} /> 点击画面中你想放大的重点区域
+              <Crosshair size={14} /> {t.pickFocusBanner}
             </div>
           )}
 
@@ -805,21 +809,21 @@ export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <button
             className="btn-icon"
-            title="跳至开头 (Home)"
+            title={t.jumpStart}
             onClick={() => onSeek(0)}
           >
             <SkipBack size={14} />
           </button>
           <button
             className="btn-icon"
-            title="上一帧 (←)"
+            title={t.prevFrame}
             onClick={() => onSeek(Math.max(0, playhead - frameStep))}
           >
             <ChevronLeft size={15} />
           </button>
           <button
             className="btn-play-circle"
-            title="播放 / 暂停 (Space)"
+            title={t.playPause}
             onClick={onTogglePlay}
           >
             {isPlaying ? (
@@ -830,7 +834,7 @@ export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
           </button>
           <button
             className="btn-icon"
-            title="下一帧 (→)"
+            title={t.nextFrame}
             onClick={() =>
               onSeek(
                 Math.min(
@@ -844,7 +848,7 @@ export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
           </button>
           <button
             className="btn-icon"
-            title="跳至末尾 (End)"
+            title={t.jumpEnd}
             onClick={() => onSeek(duration)}
           >
             <SkipForward size={14} />
@@ -862,7 +866,7 @@ export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
           <button
             className="btn-ghost tabular"
             style={{ padding: "3px 7px", fontSize: 11 }}
-            title="标记入点 (I)"
+            title={t.markIn}
             onClick={onSetInPoint}
           >
             I
@@ -870,14 +874,14 @@ export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
           <button
             className="btn-ghost tabular"
             style={{ padding: "3px 7px", fontSize: 11 }}
-            title="标记出点 (O)"
+            title={t.markOut}
             onClick={onSetOutPoint}
           >
             O
           </button>
           <button
             className="btn-icon"
-            title="添加时间标记 (M)"
+            title={t.addMarker}
             onClick={onAddMarker}
           >
             <Flag size={13} />

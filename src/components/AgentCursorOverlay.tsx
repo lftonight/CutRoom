@@ -1,5 +1,66 @@
 import React from "react";
 import { AgentCursorPayload, LiveAgentCursor } from "../types";
+import { Lang, useI18n } from "../i18n";
+
+const EN_PERSONA_NAMES: Record<string, string> = {
+  "Scout · 素材库": "Scout · Media",
+  "Director · 剪辑": "Director · Cut",
+  "Color · 调色运镜": "Color · Grade",
+  "Audio · 配音音效": "Audio · Mix",
+  "Caption · 字幕排版": "Caption · CC",
+  "Render · NVENC": "Render · NVENC",
+};
+
+function localizeAgentName(name: string, lang: Lang): string {
+  if (lang !== "en") return name;
+  return EN_PERSONA_NAMES[name] || name;
+}
+
+function localizeAgentAction(action: string, lang: Lang): string {
+  if (lang !== "en" || !action) return action;
+  const rules: Array<[RegExp, string]> = [
+    [/正在索引 (\d+) 个素材\.\.\./, "Indexing $1 asset(s)..."],
+    [/\+ 已导入 (\d+) 个素材/, "+ Imported $1 asset(s)"],
+    [/分析视频关键帧/, "Inspecting keyframe"],
+    [/检索媒体库素材/, "Searching media bin"],
+    [/铺入轨道 (.+?) @ (.+)/, "Placing on $1 @ $2"],
+    [/分割片段 @ (.+)/, "Splitting clip @ $1"],
+    [/精修片段入出点/, "Trimming clip edges"],
+    [/变速 (.+)/, "Speed $1"],
+    [/调整时间线位置/, "Moving clip on timeline"],
+    [/清理多余片段/, "Cleaning up clips"],
+    [/电影调色 · 自定义调色/, "Custom Color Grade"],
+    [/电影调色 · (.+)/, "Color Grade · $1"],
+    [/套用运镜 · (.+)/, "Camera Motion · $1"],
+    [/xfade 转场 · (.+)/, "xfade Transition · $1"],
+    [/聚焦推拉 (.+)/, "Focus Zoom $1"],
+    [/画中画遮罩/, "PiP Mask"],
+    [/画面构图缩放/, "Transform & Scale"],
+    [/正在合成 TTS 配音\.\.\./, "Synthesizing TTS voiceover..."],
+    [/TTS 配音落轨 (.+)/, "TTS placed on $1"],
+    [/铺设音效 · (.+)/, "Placing SFX · $1"],
+    [/BGM 侧链自动闪避/, "BGM Auto-Ducking"],
+    [/检测静音气口/, "Detecting silences"],
+    [/混音音量淡入淡出/, "Audio gain & fades"],
+    [/添加动效标题/, "Adding animated title"],
+    [/更新标题样式/, "Styling title"],
+    [/写入 (\d+) 条字幕/, "Writing $1 subtitles"],
+    [/导入 SRT 字幕/, "Importing SRT subtitles"],
+    [/启动 NVENC 硬件导出/, "Starting NVENC export"],
+    [/监测 NVENC 导出进度/, "Monitoring NVENC export"],
+    [/定位播放头 (.+)/, "Seeking playhead $1"],
+    [/预览播放/, "Playing preview"],
+    [/暂停播放/, "Paused preview"],
+  ];
+  // Strip leading emoji/symbol prefix if a rule matches so English tags look razor-clean
+  for (const [re, rep] of rules) {
+    const m = action.match(re);
+    if (m) {
+      return m[0].replace(re, rep);
+    }
+  }
+  return action;
+}
 
 interface AgentCursorOverlayProps {
   cursors: LiveAgentCursor[];
@@ -225,6 +286,7 @@ export const AgentCursorOverlay: React.FC<AgentCursorOverlayProps> = ({
   cursors,
   enabled,
 }) => {
+  const { lang } = useI18n();
   if (!enabled || cursors.length === 0) return null;
   const now = Date.now();
 
@@ -335,12 +397,12 @@ export const AgentCursorOverlay: React.FC<AgentCursorOverlayProps> = ({
                   }}
                 />
                 <span className="agent-tag-name" style={{ color: "#ffffff" }}>
-                  {c.agentName}
+                  {localizeAgentName(c.agentName, lang)}
                 </span>
               </div>
               {c.action && (
                 <div className="agent-tag-action" style={{ color: c.color }}>
-                  {c.action}
+                  {localizeAgentAction(c.action, lang)}
                 </div>
               )}
             </div>
@@ -352,19 +414,20 @@ export const AgentCursorOverlay: React.FC<AgentCursorOverlayProps> = ({
 };
 
 /** Built-in non-destructive multi-cursor showcase choreography (lets any user preview 5 AI cursors working simultaneously) */
-export function buildMultiCursorSwarmDemoSteps(): Array<{
+export function buildMultiCursorSwarmDemoSteps(lang: Lang = "zh"): Array<{
   delayMs: number;
   cursors: AgentCursorPayload[];
 }> {
+  const en = lang === "en";
   return [
     {
       delayMs: 0,
       cursors: [
         {
           agentId: "scout",
-          agentName: "Scout · 素材库",
+          agentName: en ? "Scout · Media" : "Scout · 素材库",
           color: "#818CF8",
-          action: "🔎 扫描导入 6 个镜头素材",
+          action: en ? "Indexing 6 source shots" : "🔎 扫描导入 6 个镜头素材",
           targetKind: "media-bin",
           click: true,
           dragging: true,
@@ -372,9 +435,9 @@ export function buildMultiCursorSwarmDemoSteps(): Array<{
         },
         {
           agentId: "director",
-          agentName: "Director · 剪辑",
+          agentName: en ? "Director · Cut" : "Director · 剪辑",
           color: "#38BDF8",
-          action: "＋ 铺轨 V1 粗剪节奏",
+          action: en ? "Assembling V1 rough cut" : "＋ 铺轨 V1 粗剪节奏",
           targetKind: "timeline-track",
           targetId: "V1",
           timeSec: 1.5,
@@ -384,9 +447,9 @@ export function buildMultiCursorSwarmDemoSteps(): Array<{
         },
         {
           agentId: "colorist",
-          agentName: "Color · 调色运镜",
+          agentName: en ? "Color · Grade" : "Color · 调色运镜",
           color: "#C084FC",
-          action: "🎨 三轮电影调色 · Cinematic",
+          action: en ? "3-Wheel Cinema Grade" : "🎨 三轮电影调色 · Cinematic",
           targetKind: "inspector-wheels",
           normX: 0.3,
           normY: 0.5,
@@ -396,9 +459,9 @@ export function buildMultiCursorSwarmDemoSteps(): Array<{
         },
         {
           agentId: "audio",
-          agentName: "Audio · 配音音效",
+          agentName: en ? "Audio · Mix" : "Audio · 配音音效",
           color: "#34D399",
-          action: "🎙️ TTS 配音 + BGM 自动闪避",
+          action: en ? "TTS Voice + BGM Ducking" : "🎙️ TTS 配音 + BGM 自动闪避",
           targetKind: "timeline-track",
           targetId: "A1",
           timeSec: 3.0,
@@ -408,9 +471,9 @@ export function buildMultiCursorSwarmDemoSteps(): Array<{
         },
         {
           agentId: "caption",
-          agentName: "Caption · 字幕排版",
+          agentName: en ? "Caption · CC" : "Caption · 字幕排版",
           color: "#F59E0B",
-          action: "CC 同步时间轴字幕轨",
+          action: en ? "Syncing CC subtitle track" : "CC 同步时间轴字幕轨",
           targetKind: "timeline-track",
           targetId: "CC",
           timeSec: 2.2,
@@ -425,9 +488,9 @@ export function buildMultiCursorSwarmDemoSteps(): Array<{
       cursors: [
         {
           agentId: "scout",
-          agentName: "Scout · 素材库",
+          agentName: en ? "Scout · Media" : "Scout · 素材库",
           color: "#818CF8",
-          action: "👁 抽帧分析最佳入点",
+          action: en ? "Inspecting frame in-point" : "👁 抽帧分析最佳入点",
           targetKind: "viewport",
           normX: 0.34,
           normY: 0.42,
@@ -437,9 +500,9 @@ export function buildMultiCursorSwarmDemoSteps(): Array<{
         },
         {
           agentId: "director",
-          agentName: "Director · 剪辑",
+          agentName: en ? "Director · Cut" : "Director · 剪辑",
           color: "#38BDF8",
-          action: "✂ 精准切镜 + xfade 叠化",
+          action: en ? "Precision split + xfade" : "✂ 精准切镜 + xfade 叠化",
           targetKind: "timeline-track",
           targetId: "V1",
           timeSec: 5.8,
@@ -449,9 +512,9 @@ export function buildMultiCursorSwarmDemoSteps(): Array<{
         },
         {
           agentId: "colorist",
-          agentName: "Color · 调色运镜",
+          agentName: en ? "Color · Grade" : "Color · 调色运镜",
           color: "#C084FC",
-          action: "🔍 推拉聚焦 1.35x Ken Burns",
+          action: en ? "1.35x Focus Zoom" : "🔍 推拉聚焦 1.35x Ken Burns",
           targetKind: "viewport",
           normX: 0.64,
           normY: 0.48,
@@ -461,9 +524,9 @@ export function buildMultiCursorSwarmDemoSteps(): Array<{
         },
         {
           agentId: "audio",
-          agentName: "Audio · 配音音效",
+          agentName: en ? "Audio · Mix" : "Audio · 配音音效",
           color: "#34D399",
-          action: "🔊 铺设 whoosh_fast 转场音效",
+          action: en ? "Placing whoosh_fast SFX" : "🔊 铺设 whoosh_fast 转场音效",
           targetKind: "timeline-track",
           targetId: "A2",
           timeSec: 5.8,
@@ -473,9 +536,9 @@ export function buildMultiCursorSwarmDemoSteps(): Array<{
         },
         {
           agentId: "caption",
-          agentName: "Caption · 字幕排版",
+          agentName: en ? "Caption · CC" : "Caption · 字幕排版",
           color: "#F59E0B",
-          action: "✨ 叠加醒目金句标题 V2",
+          action: en ? "Placing animated V2 title" : "✨ 叠加醒目金句标题 V2",
           targetKind: "timeline-track",
           targetId: "V2",
           timeSec: 4.5,
@@ -490,9 +553,9 @@ export function buildMultiCursorSwarmDemoSteps(): Array<{
       cursors: [
         {
           agentId: "director",
-          agentName: "Director · 剪辑",
+          agentName: en ? "Director · Cut" : "Director · 剪辑",
           color: "#38BDF8",
-          action: "▶ 播放头回看成片节奏",
+          action: en ? "Reviewing pacing on ruler" : "▶ 播放头回看成片节奏",
           targetKind: "timeline-ruler",
           timeSec: 8.4,
           click: true,
@@ -501,9 +564,9 @@ export function buildMultiCursorSwarmDemoSteps(): Array<{
         },
         {
           agentId: "colorist",
-          agentName: "Color · 调色运镜",
+          agentName: en ? "Color · Grade" : "Color · 调色运镜",
           color: "#C084FC",
-          action: "🎨 微调高光与对比度",
+          action: en ? "Balancing highlights" : "🎨 微调高光与对比度",
           targetKind: "inspector-wheels",
           normX: 0.78,
           normY: 0.45,
@@ -513,9 +576,9 @@ export function buildMultiCursorSwarmDemoSteps(): Array<{
         },
         {
           agentId: "audio",
-          agentName: "Audio · 配音音效",
+          agentName: en ? "Audio · Mix" : "Audio · 配音音效",
           color: "#34D399",
-          action: "🎚️ -14 LUFS 响度对齐",
+          action: en ? "-14 LUFS loudness lock" : "🎚️ -14 LUFS 响度对齐",
           targetKind: "timeline-track",
           targetId: "A2",
           timeSec: 9.2,
@@ -525,9 +588,9 @@ export function buildMultiCursorSwarmDemoSteps(): Array<{
         },
         {
           agentId: "caption",
-          agentName: "Caption · 字幕排版",
+          agentName: en ? "Caption · CC" : "Caption · 字幕排版",
           color: "#F59E0B",
-          action: "Aa 校验双语字幕居中安全区",
+          action: en ? "Verifying safe-area CC" : "Aa 校验双语字幕居中安全区",
           targetKind: "viewport",
           normX: 0.5,
           normY: 0.84,
@@ -539,7 +602,7 @@ export function buildMultiCursorSwarmDemoSteps(): Array<{
           agentId: "render",
           agentName: "Render · NVENC",
           color: "#FB7185",
-          action: "🚀 准备 RTX NVENC 硬件渲染",
+          action: en ? "Ready for NVENC H.264" : "🚀 准备 RTX NVENC 硬件渲染",
           targetKind: "btn-export",
           click: true,
           dragging: false,

@@ -1,4 +1,4 @@
-# CutRoom AI Agent Automation Guide (44 MCP Tools + Multi-Cursor Swarm)
+# CutRoom AI Agent Automation Guide (53 MCP Tools + Multi-Session Concurrency)
 
 **English** | [简体中文](AGENT_GUIDE.zh-CN.md)
 
@@ -122,15 +122,24 @@ def cutroom(tool_name: str, args: dict | None = None):
 
 ---
 
-## 4. Complete 44-Tool Reference
+## 4. Complete 53-Tool Reference
 
-> All timestamps are in **seconds**. Video tracks are `V1, V2, V3...` (higher overlays lower); audio tracks are `A1, A2, A3...`; subtitles live on the `CC` track. Every mutation pushes an undo step (`history(action="undo")`).
+> All timestamps are in **seconds**. For concurrent multi-agent isolation, send MCP calls to `POST /mcp?session=<id>` (or header `X-CutRoom-Session: <id>` / argument `_session`). Unknown session IDs auto-create a fresh isolated workspace tab.
 
-### Project & Media Inspection (7)
+### Studio Multi-Session Concurrency (3)
+- `create_session(session_id?, name?, agent_name?, color?, activate?)` — Create a fully isolated workspace tab and return its dedicated `mcp_endpoint`
+- `list_sessions()` — List all active concurrent sessions, owner Agents, clip counts, status, and export progress
+- `close_session(session_id)` — Close an isolated session and cancel any running export inside it without affecting other sessions
+
+### Project & Media Management (11)
 - `get_project()` — Full sequence state, tracks, clips, captions, markers, playhead
+- `new_project(name?)` — Reset timeline to a blank project (undoable)
+- `save_project(path)` — Atomically save `.cutroom` project JSON to disk
+- `load_project(path)` — Load `.cutroom` project and report any `missing_files`
 - `set_sequence(width?, height?, fps?, name?)` — Update resolution/FPS/project name
 - `list_media()` — List all imported assets and their IDs
 - `import_media(paths: string[])` — Probe and index local video/audio/image files
+- `remove_media(asset_id)` — Remove an asset and any timeline clips using it (undoable)
 - `look_at_media(asset_id, frames?)` — Return timestamped JPEG contact sheet (base64)
 - `get_frame(time?)` — Extract 640px JPEG preview frame at timeline timestamp
 - `note_media(asset_id, notes)` — Attach notes to a library asset
@@ -171,16 +180,18 @@ def cutroom(tool_name: str, args: dict | None = None):
 - `set_track_ducking(track, duck_under, duck_db?)` — Broadcast sidechain compression (e.g., `track="A2", duck_under="A1", duck_db=-14`)
 - `detect_silences(clip_id?, asset_id?, noise_db?, min_duration?)` — Detect silent pauses for dead-air removal
 
-### Titles, Subtitles & Fonts (5)
+### Titles, Subtitles & Fonts (6)
 - `list_fonts()` — Discover custom SIL OFL fonts + curated system fonts
 - `add_title(text, start?, duration?, track?)` — Place animated title on a free upper video track
 - `set_title_style(clip_id, text?, font_id?, font_size?, color?, x?, y?, animation?, bg_box?, bg_color?)` — Style title content, font, position (`0..1`), animation, and background pill
 - `set_captions(items?, append?, hidden?, font_id?, font_size?, color?, bg_color?, bg_opacity?, y?, animation?)` — Manage `CC` subtitles & global ASS burn-in styling
 - `import_srt(path, append?)` — Import `.srt` file onto `CC` track
+- `export_srt(output_path)` — Export `CC` subtitle track to a UTF-8 `.srt` file
 
-### Hardware Export (2)
-- `export(output_path, shape?, height?, codec?, quality?, loudness_lufs?, range_only?, burn_captions?)` — Start background NVENC/QSV/x264 export
-- `export_status(job_id?)` — Poll progress (`0.0..1.0`) until `state == "done"`
+### Hardware Export (3)
+- `export(output_path, shape?, width?, height?, fps?, format?, codec?, quality?, loudness_lufs?, range_only?, burn_captions?)` — Multi-aspect (`original`/`16:9`/`9:16`/`3:4`/`4:3`/`4:5`/`1:1`/`21:9`), `720p/1080p/1440p/2160p (4K)`, multi-format (`mp4`/`mov`/`mkv`/`webm`/`gif`), multi-codec (`h264_nvenc`/`hevc_nvenc`/`libx264`/`libx265`/`prores`/`vp9`/`gif`), `high`/`web`/`draft`, NVENC concurrency semaphore & auto CPU fallback
+- `export_status(job_id?)` — Poll progress (`0.0..1.0`) across `queued` / `running` / `done` / `cancelled` / `failed`
+- `cancel_export(job_id)` — Terminate a running or queued FFmpeg export and clean up partial output
 
 ### Live Multi-Agent Swarm Cursors (2)
 - `agent_cursor(agent_id?, agent_name?, color?, action?, target_kind?, target_id?, time_sec?, norm_x?, norm_y?, click?, dragging?, select_clip_id?, inspector_tab?, ttl_ms?, cursors?)` — Animate one or a batch of live virtual AI cursors across CutRoom panels & exact timeline timestamps

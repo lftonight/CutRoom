@@ -164,8 +164,25 @@ pub async fn synthesize_voiceover(req: &TtsRequest) -> Result<PathBuf> {
     let rate = req.rate.clamp(0.5, 2.0);
     let voice_name = req.voice.as_deref().unwrap_or("Microsoft Huihui").trim();
     let rate_pct = format!("{}%", (rate * 100.0).round() as i32);
+    // Match xml:lang dynamically so English/international Windows voices work cleanly too!
+    let lower_v = voice_name.to_ascii_lowercase();
+    let xml_lang = if lower_v.contains("zira")
+        || lower_v.contains("david")
+        || lower_v.contains("mark")
+        || lower_v.contains("aria")
+        || lower_v.contains("guy")
+        || lower_v.contains("jenny")
+        || lower_v.contains("en-")
+        || (!text.chars().any(|c| ('\u{4E00}'..='\u{9FFF}').contains(&c)) && !lower_v.contains("huihui") && !lower_v.contains("yaoyao") && !lower_v.contains("kangkang"))
+    {
+        "en-US"
+    } else if lower_v.contains("haruka") || lower_v.contains("ayumi") || lower_v.contains("ja-") {
+        "ja-JP"
+    } else {
+        "zh-CN"
+    };
     let ssml = format!(
-        "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='zh-CN'><prosody rate='{rate_pct}'>{}</prosody></speak>",
+        "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='{xml_lang}'><prosody rate='{rate_pct}'>{}</prosody></speak>",
         xml_escape(text)
     );
     tokio::fs::write(&txt_path, text.as_bytes()).await?;

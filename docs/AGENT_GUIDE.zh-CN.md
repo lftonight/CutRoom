@@ -1,4 +1,4 @@
-# CutRoom AI Agent 自动化调用手册（44 个 MCP 工具 + 多鼠标协同）
+# CutRoom AI Agent 自动化调用手册（53 个 MCP 工具 + 多会话并发）
 
 [English](AGENT_GUIDE.md) | **简体中文**
 
@@ -122,15 +122,24 @@ def cutroom(tool_name: str, args: dict | None = None):
 
 ---
 
-## 4. 全部 44 个 MCP 工具速查表
+## 4. 全部 53 个 MCP 工具速查表
 
-> 所有时间单位为 **秒**；视频轨 `V1, V2, V3...`（轨号越大越靠上层）；音频轨 `A1, A2, A3...`；字幕位于 `CC` 轨；每次编辑均可 `history(action="undo")` 撤销。
+> 所有时间单位为 **秒**。多 Agent 并发隔离只需将请求发到 `POST /mcp?session=<id>`（或传 `X-CutRoom-Session` 请求头 / `_session` 参数），系统会自动创建独立隔离工作区并显示在顶部多标签栏与并发监控墙中。
 
-### ① 工程、序列与媒体查看（7 个）
+### ⓪ 多开并发会话管理（3 个）
+- `create_session(session_id?, name?, agent_name?, color?, activate?)` — 创建独立并发工作区并返回专属 `mcp_endpoint`
+- `list_sessions()` — 查看全部并发会话、所属 Agent、片段数、状态与实时导出进度
+- `close_session(session_id)` — 关闭指定会话并中止该会话内的导出（不影响其他会话）
+
+### ① 工程、序列与媒体管理（11 个）
 - `get_project()` — 获取工程配置、所有轨道/片段/字幕/标记/播放头
+- `new_project(name?)` — 清空时间线并新建空白工程（可撤销）
+- `save_project(path)` — 原子保存 `.cutroom` 工程文件
+- `load_project(path)` — 加载 `.cutroom` 工程并返回缺失文件检查列表
 - `set_sequence(width?, height?, fps?, name?)` — 设置分辨率（如 `1920x1080` / `1080x1920` / `3840x2160`）与帧率
 - `list_media()` — 列出素材库资产
 - `import_media(paths: string[])` — 导入本地视频/音频/图片
+- `remove_media(asset_id)` — 从素材库移除资产并同步清理时间线引用片段
 - `look_at_media(asset_id, frames?)` — 返回时间戳网格缩略图（Base64 JPEG）
 - `get_frame(time?)` — 抽取时间线指定时间点预览帧（Base64 JPEG）
 - `note_media(asset_id, notes)` — 为素材写入场景备注
@@ -171,16 +180,18 @@ def cutroom(tool_name: str, args: dict | None = None):
 - `set_track_ducking(track, duck_under, duck_db?)` — 侧链压限自动闪避（例：`track="A2", duck_under="A1", duck_db=-14`）
 - `detect_silences(clip_id?, asset_id?, noise_db?, min_duration?)` — 检测静音停顿
 
-### ⑥ 标题、字幕与 21 款字体（5 个）
+### ⑥ 标题、字幕与 21 款字体（6 个）
 - `list_fonts()` — 列出所有已安装开源商用与系统字体
 - `add_title(text, start?, duration?, track?)` — 添加动效标题（自动选上方空闲视频轨，避免覆盖 `V2` 画中画）
 - `set_title_style(clip_id, text?, font_id?, font_size?, color?, x?, y?, animation?, bg_box?, bg_color?)` — 标题样式与字体
 - `set_captions(items?, append?, hidden?, font_id?, font_size?, color?, bg_color?, bg_opacity?, y?, animation?)` — `CC` 字幕与全局烧录样式
 - `import_srt(path, append?)` — 导入 `.srt` 字幕
+- `export_srt(output_path)` — 导出 `CC` 字幕轨为 UTF-8 `.srt` 字幕文件
 
-### ⑦ 硬件导出（2 个）
-- `export(output_path, shape?, height?, codec?, quality?, loudness_lufs?, range_only?, burn_captions?)` — 后台 NVENC/QSV/x264 导出
-- `export_status(job_id?)` — 轮询进度直到 `state == "done"`
+### ⑦ 多格式硬件导出（3 个）
+- `export(output_path, shape?, width?, height?, fps?, format?, codec?, quality?, loudness_lufs?, range_only?, burn_captions?)` — 支持全比例（`16:9`/`9:16`/`3:4`/`4:3`/`4:5`/`1:1`/`21:9`/自定义）、`720p/1080p/2K/4K`、全格式（`mp4`/`mov`/`mkv`/`webm`/`gif`）、`draft` 极速粗剪与 NVENC 并发限流保护
+- `export_status(job_id?)` — 轮询状态（`queued`/`running`/`done`/`cancelled`/`failed`）与进度
+- `cancel_export(job_id)` — 实时中止运行中或排队中的导出任务并清理半成品文件
 
 ### ⑧ 多智能体多鼠标协同可视化（2 个）
 - `agent_cursor(agent_id?, agent_name?, color?, action?, target_kind?, target_id?, time_sec?, norm_x?, norm_y?, click?, dragging?, select_clip_id?, inspector_tab?, ttl_ms?, cursors?)` — 实时显示或批量编排多个 AI 光标在素材库、时间轴精确时间戳、预览画布与三色轮上的同步操作

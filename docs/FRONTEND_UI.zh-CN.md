@@ -4,7 +4,9 @@
 
 ![CutRoom Obsidian Darkroom UI](assets/cutroom-ui-preview.png)
 
-CutRoom 前端基于 **React 19 + TypeScript + Vite** 构建，以 Tauri v2 原生 WebView2 呈现，整体视觉体系对标 macOS 原版 [Editroom](https://github.com/robbietilton/Editroom) 与专业电影暗房工作站（DaVinci Resolve / Final Cut Pro），追求**极简低干扰、高对比焦点、所见即所得**的现代剪辑体验。
+![CutRoom v0.7.0 Studio Wall — 多智能体并发监控墙](assets/cutroom-studio-wall.png)
+
+CutRoom 前端基于 **React 19 + TypeScript + Vite** 构建，以 Tauri v2 原生 WebView2 呈现，整体视觉体系对标 macOS 原版 [Editroom](https://github.com/robbietilton/Editroom) 与专业电影暗房工作站（DaVinci Resolve / Final Cut Pro），并在 **`v0.7.0`** 中加入 **类 Egolite 多会话标签栏与并发监控墙（Studio Wall）** 专为多 AI Agent 批量并发剪辑打造，坚持**极简暗房单色美学、一键中英切换、零视觉噪音与所见即所得**。
 
 ---
 
@@ -20,12 +22,17 @@ CutRoom 前端基于 **React 19 + TypeScript + Vite** 构建，以 Tauri v2 原�
 
 ---
 
-## 2. 四大核心区域布局与交互细节
+## 2. 六大核心区域布局与多会话工作室架构
 
-### ① 极简三栏顶栏（[`src/App.tsx`](../src/App.tsx)）
-- **左侧**：单色 `C CutRoom` 标识 + 新建 / 打开 / 保存 / 撤销 / 重做图标按钮。
-- **居中**：工程名（如 `Tokyo Night Reel`）与序列规格（`1920×1080 · 30fps`），状态提示胶囊即时反馈操作结果。
-- **右侧**：极简 `● NVENC` 硬件加速绿点指示 + **`Multi-Cursor` / `N Agents Live`** 多智能体在线头像胶囊（点击一键体验 5 光标演示或开关光标显示）+ **`✦ Magic MCP 44`** 控制台按钮 + 纯白胶囊 **`Export`** 导出按钮。
+### ⓪ 类 Egolite 多会话标签栏与并发监控墙（[`src/App.tsx`](../src/App.tsx)、[`src/components/StudioWall.tsx`](../src/components/StudioWall.tsx)）
+- **顶部多会话标签栏**：实时展示每个独立隔离的 Agent 工作区（如 `Launch Film 4K · Antigravity`、`Shorts Cut 9:16 · WorkBuddy`、`WeChat 3:4 MOV · Batch #3`），带状态圆点（空闲/剪辑/导出中/完成）、Agent 身份标签、`+` 新建工作区与一键关闭。
+- **并发总览 / Studio Wall**：右上角一键切换全景监控网格——顶部采用统一单色暗房指标条汇总会话数、导出中数量、总片段数、**NVENC 硬件插槽占用（`N / 3`）**与基础 MCP 入口；下方等高暗房卡片实时展示各会话画面缩略图、片段/字幕统计、编码器耗时、**复制独立 MCP 地址（`?session=<id>`）**与 **进入详情 / 取消导出**。
+- **顶栏一键双语切换（`EN | 中文` · `Alt+L`）**：瞬时翻译全界面、监控墙、特效/音效库、导出弹窗与多智能体实时光标标签。
+
+### ① 编辑器工具栏（[`src/App.tsx`](../src/App.tsx)）
+- **左侧**：新建 / 打开 / 保存 / 撤销 / 重做图标按钮。
+- **居中**：支持点击原位重命名的工程名与序列规格（`3840×2160 · 30fps`），状态提示胶囊即时反馈操作结果。
+- **右侧**：极简 `● NVENC` 硬件加速绿点指示 + **`Multi-Cursor` / `N Agents Live`** 多智能体在线头像胶囊 + **`✦ Magic MCP 53`** 控制台按钮 + 纯白胶囊 **`Export`** 导出按钮（支持 MP4 / MOV ProRes 422 / WebM VP9 / MKV / GIF、720p–4K 及 8 种画幅）。
 
 ### ② 左侧无边框 `MEDIA` 素材库（[`src/App.tsx`](../src/App.tsx)）
 - 内置即时 **搜索过滤框**（`搜索素材...`），素材多时一秒定位。

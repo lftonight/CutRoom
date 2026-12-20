@@ -14,6 +14,9 @@ import {
   Sparkles,
   Captions,
   FileText,
+  CopyPlus,
+  Download,
+  Maximize2,
 } from "lucide-react";
 import {
   CaptionItem,
@@ -24,6 +27,7 @@ import {
   TrackKind,
   formatTimecode,
 } from "../types";
+import { useI18n } from "../i18n";
 
 export interface PendingAssetDrop {
   trackId: string;
@@ -46,10 +50,12 @@ interface TimelineProps {
   onMoveClip: (clipId: string, start: number, trackId?: string) => void;
   onTrimClip: (clipId: string, start?: number, end?: number) => void;
   onSplitAtPlayhead: () => void;
+  onDuplicateSelected: () => void;
   onDeleteSelected: (ripple: boolean) => void;
   onAddTitle: () => void;
   onAddCaptionAtPlayhead: () => void;
   onImportSrt: () => void;
+  onExportSrt: () => void;
   onToggleCaptionsHidden: () => void;
   onAddTrack: (kind: TrackKind) => void;
   onUpdateTrack: (trackId: string, patch: Partial<Track>) => void;
@@ -97,15 +103,18 @@ export const Timeline: React.FC<TimelineProps> = ({
   onMoveClip,
   onTrimClip,
   onSplitAtPlayhead,
+  onDuplicateSelected,
   onDeleteSelected,
   onAddTitle,
   onAddCaptionAtPlayhead,
   onImportSrt,
+  onExportSrt,
   onToggleCaptionsHidden,
   onAddTrack,
   onUpdateTrack,
   onDropAssetOnTrack,
 }) => {
+  const { t, trMotion, trTransition } = useI18n();
   const [pps, setPps] = useState<number>(64);
   const [drag, setDrag] = useState<DragState | null>(null);
   const [snapTime, setSnapTime] = useState<number | null>(null);
@@ -400,62 +409,99 @@ export const Timeline: React.FC<TimelineProps> = ({
     }
   };
 
+  const handleFitTimeline = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const avail = Math.max(320, el.clientWidth - 48);
+    const targetDur = Math.max(5, duration + 1);
+    const next = Math.max(12, Math.min(220, Math.round(avail / targetDur)));
+    setPps(next);
+    el.scrollTo({ left: 0, behavior: "smooth" });
+  };
+
   return (
     <div className="timeline-dock" style={{ height: 310 }} onWheel={handleWheel}>
       <div className="timeline-toolbar">
         <div style={{ display: "flex", alignItems: "center", gap: 2 }}>
-          <button className="btn-ghost" title="在播放头位置分割片段 (S)" onClick={onSplitAtPlayhead}>
+          <button className="btn-ghost" title={t.splitTitle} onClick={onSplitAtPlayhead}>
             <Scissors size={12.5} />
-            <span>分割</span>
+            <span>{t.split}</span>
           </button>
           <button
             className="btn-ghost"
-            title="删除选中片段 (Delete)"
+            title={t.duplicateTitle}
+            disabled={!selectedClip}
+            onClick={onDuplicateSelected}
+          >
+            <CopyPlus size={12.5} />
+            <span>{t.duplicate}</span>
+          </button>
+          <button
+            className="btn-ghost"
+            title={t.delTitle}
             disabled={!selectedClip}
             onClick={() => onDeleteSelected(false)}
           >
             <Trash2 size={12.5} />
-            <span>删除</span>
+            <span>{t.del}</span>
           </button>
           <button
             className="btn-ghost"
-            title="波纹删除并自动补齐空隙 (Shift+Delete)"
+            title={t.rippleTitle}
             disabled={!selectedClip}
             onClick={() => onDeleteSelected(true)}
           >
-            <span>波纹</span>
+            <span>{t.ripple}</span>
           </button>
           <div style={{ width: 1, height: 14, background: "var(--border)", margin: "0 4px" }} />
-          <button className="btn-ghost" title="添加带入场动效的文字标题" onClick={onAddTitle}>
+          <button className="btn-ghost" title={t.titleBtnTitle} onClick={onAddTitle}>
             <Type size={12.5} />
-            <span>标题</span>
+            <span>{t.titleBtn}</span>
           </button>
-          <button className="btn-ghost" title="在播放头添加字幕" onClick={onAddCaptionAtPlayhead}>
+          <button className="btn-ghost" title={t.addCapBtnTitle} onClick={onAddCaptionAtPlayhead}>
             <Captions size={12.5} />
-            <span>+字幕</span>
+            <span>{t.addCapBtn}</span>
           </button>
-          <button className="btn-ghost" title="导入本地 .srt 字幕文件" onClick={onImportSrt}>
+          <button className="btn-ghost" title={t.importSrtTitle} onClick={onImportSrt}>
             <FileText size={12.5} />
-            <span>SRT</span>
+            <span>{t.importSrtBtn}</span>
+          </button>
+          <button
+            className="btn-ghost"
+            title={t.exportSrtTitle}
+            disabled={project.captions.length === 0}
+            onClick={onExportSrt}
+          >
+            <Download size={12} />
+            <span>{t.exportSrtBtn}</span>
           </button>
           <div style={{ width: 1, height: 14, background: "var(--border)", margin: "0 4px" }} />
-          <button className="btn-ghost" onClick={() => onAddTrack("video")} title="新增视频轨">
+          <button className="btn-ghost" onClick={() => onAddTrack("video")} title={t.addVideoTrack}>
             <Plus size={11} /> Video
           </button>
-          <button className="btn-ghost" onClick={() => onAddTrack("audio")} title="新增音频轨">
+          <button className="btn-ghost" onClick={() => onAddTrack("audio")} title={t.addAudioTrack}>
             <Plus size={11} /> Audio
           </button>
         </div>
 
         <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
           <span style={{ fontSize: 10.5, color: "var(--text-muted)", marginRight: 4 }}>
-            Space 播放 · S 分割 · Del 删除 · Ctrl+滚轮 缩放
+            {t.shortcutsHint}
           </span>
+          <button
+            className="btn-ghost"
+            style={{ padding: "2px 6px", fontSize: 10.5 }}
+            onClick={handleFitTimeline}
+            title={t.fitTimelineTitle}
+          >
+            <Maximize2 size={11} />
+            <span>{t.fitTimeline}</span>
+          </button>
           <button
             className="btn-icon"
             style={{ width: 22, height: 22 }}
             onClick={() => setPps((p) => Math.max(12, p / 1.25))}
-            title="缩小时间线"
+            title={t.zoomOutTimeline}
           >
             <ZoomOut size={13} />
           </button>
@@ -465,13 +511,13 @@ export const Timeline: React.FC<TimelineProps> = ({
             max={220}
             value={pps}
             onChange={(e) => setPps(Number(e.target.value))}
-            style={{ width: 78 }}
+            style={{ width: 72 }}
           />
           <button
             className="btn-icon"
             style={{ width: 22, height: 22 }}
             onClick={() => setPps((p) => Math.min(220, p * 1.25))}
-            title="放大时间线"
+            title={t.zoomInTimeline}
           >
             <ZoomIn size={13} />
           </button>
@@ -481,7 +527,7 @@ export const Timeline: React.FC<TimelineProps> = ({
       <div ref={timelineBodyRef} className="timeline-body">
         <div className="track-headers">
           <div className="ruler-corner">
-            <span>TRACKS</span>
+            <span>{t.tracksLabel}</span>
             <span className="tabular">{orderedTracks.length + 1}</span>
           </div>
           <div ref={headersRef} style={{ flex: 1, overflow: "hidden" }}>
@@ -501,7 +547,7 @@ export const Timeline: React.FC<TimelineProps> = ({
               <button
                 className={`btn-icon ${project.captionsHidden ? "active" : ""}`}
                 style={{ width: 20, height: 20 }}
-                title={project.captionsHidden ? "显示字幕轨" : "隐藏字幕轨"}
+                title={t.toggleCapVis}
                 onClick={onToggleCaptionsHidden}
               >
                 {project.captionsHidden ? <EyeOff size={11} /> : <Eye size={11} />}
@@ -526,7 +572,7 @@ export const Timeline: React.FC<TimelineProps> = ({
                   </span>
                   {tr.duckUnder && (
                     <span
-                      title={`人声闪避: 低于 ${trackNameMap.get(tr.duckUnder) || ""} (${tr.duckDb}dB)`}
+                      title={t.duckBadgeTitle(trackNameMap.get(tr.duckUnder) || "", tr.duckDb)}
                       className="tabular"
                       style={{
                         fontSize: 9,
@@ -545,7 +591,7 @@ export const Timeline: React.FC<TimelineProps> = ({
                     <button
                       className={`btn-icon ${tr.hidden ? "active" : ""}`}
                       style={{ width: 21, height: 21 }}
-                      title={tr.hidden ? "显示轨道" : "隐藏轨道"}
+                      title={tr.hidden ? t.showTrack : t.hideTrack}
                       onClick={() => onUpdateTrack(tr.id, { hidden: !tr.hidden })}
                     >
                       {tr.hidden ? <EyeOff size={11} /> : <Eye size={11} />}
@@ -555,7 +601,7 @@ export const Timeline: React.FC<TimelineProps> = ({
                       <button
                         className={`btn-icon ${tr.muted ? "active" : ""}`}
                         style={{ width: 21, height: 21, fontSize: 10, fontWeight: 600 }}
-                        title="静音 (M)"
+                        title={t.muteTrack}
                         onClick={() => onUpdateTrack(tr.id, { muted: !tr.muted })}
                       >
                         {tr.muted ? <VolumeX size={11} /> : "M"}
@@ -563,7 +609,7 @@ export const Timeline: React.FC<TimelineProps> = ({
                       <button
                         className={`btn-icon ${tr.solo ? "active" : ""}`}
                         style={{ width: 21, height: 21, fontSize: 10, fontWeight: 600 }}
-                        title="独奏 (S)"
+                        title={t.soloTrack}
                         onClick={() => onUpdateTrack(tr.id, { solo: !tr.solo })}
                       >
                         S
@@ -573,7 +619,7 @@ export const Timeline: React.FC<TimelineProps> = ({
                   <button
                     className={`btn-icon ${tr.locked ? "active" : ""}`}
                     style={{ width: 21, height: 21 }}
-                    title={tr.locked ? "解锁轨道" : "锁定轨道"}
+                    title={tr.locked ? t.unlockTrack : t.lockTrack}
                     onClick={() => onUpdateTrack(tr.id, { locked: !tr.locked })}
                   >
                     {tr.locked ? <Lock size={10.5} /> : <Unlock size={10.5} />}
@@ -894,7 +940,10 @@ export const Timeline: React.FC<TimelineProps> = ({
                         {/* Editroom-style hatched transition zone on left cut edge */}
                         {trWidthPx > 0 && (
                           <div
-                            title={`转场: ${c.transitionIn!.kind} (${c.transitionIn!.duration.toFixed(2)}s)`}
+                            title={t.transitionTooltip(
+                              trTransition(c.transitionIn!.kind, c.transitionIn!.kind),
+                              c.transitionIn!.duration.toFixed(2)
+                            )}
                             style={{
                               position: "absolute",
                               left: 0,
@@ -989,7 +1038,11 @@ export const Timeline: React.FC<TimelineProps> = ({
                         {zooms.map((z) => (
                           <div
                             key={z.id}
-                            title={`平滑放大 ${z.scale.toFixed(1)}x (${z.start.toFixed(1)}s~${(z.start + z.duration).toFixed(1)}s)`}
+                            title={t.zoomBadgeTooltip(
+                              z.scale.toFixed(1),
+                              z.start.toFixed(1),
+                              (z.start + z.duration).toFixed(1)
+                            )}
                             style={{
                               position: "absolute",
                               left: z.start * pps,
@@ -1070,7 +1123,10 @@ export const Timeline: React.FC<TimelineProps> = ({
                             )}
                             {c.motion && c.motion.preset !== "none" && (
                               <span
-                                title={`运镜: ${c.motion.preset} (${c.motion.intensity.toFixed(1)}x)`}
+                                title={t.motionTooltip(
+                                  trMotion(c.motion.preset, c.motion.preset),
+                                  c.motion.intensity.toFixed(1)
+                                )}
                                 style={{
                                   fontSize: 8.5,
                                   background: "rgba(0,0,0,0.65)",
@@ -1079,7 +1135,7 @@ export const Timeline: React.FC<TimelineProps> = ({
                                   color: "#e4e4e7",
                                 }}
                               >
-                                运镜
+                                {t.motionBadge}
                               </span>
                             )}
                             {c.grade?.enabled && <Sparkles size={9.5} color="#f4f4f5" />}

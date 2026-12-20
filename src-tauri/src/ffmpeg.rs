@@ -618,7 +618,7 @@ fn build_zoom_move_filter(
     let fy_expr = format!("if(gt({active_sum},0),({}),0.5)", fy_terms.join("+"));
 
     Some(format!(
-        "scale=w='trunc({base_w}*{z_expr}/2)*2':h='trunc({base_h}*{z_expr}/2)*2':eval=frame:flags=bicubic,crop=w={base_w}:h={base_h}:x='(iw-{base_w})*({fx_expr})':y='(ih-{base_h})*({fy_expr})'"
+        "format=rgba,scale=w='max({base_w},round({base_w}*{z_expr}))':h='max({base_h},round({base_h}*{z_expr}))':eval=frame:flags=lanczos,crop=w={base_w}:h={base_h}:x='clip((iw-{base_w})*({fx_expr}),0,iw-{base_w})':y='clip((ih-{base_h})*({fy_expr}),0,ih-{base_h})'"
     ))
 }
 
@@ -647,7 +647,7 @@ fn build_motion_filter(
 
     let make_sc = |z_expr: String, x_frac: String, y_frac: String| -> String {
         format!(
-            "scale=w='trunc({base_w}*max(1,{z_expr})/2)*2':h='trunc({base_h}*max(1,{z_expr})/2)*2':eval=frame:flags=bicubic,crop=w={base_w}:h={base_h}:x='clip((iw-{base_w})*({x_frac}),0,iw-{base_w})':y='clip((ih-{base_h})*({y_frac}),0,ih-{base_h})'"
+            "format=rgba,scale=w='max({base_w},round({base_w}*max(1,{z_expr})))':h='max({base_h},round({base_h}*max(1,{z_expr})))':eval=frame:flags=lanczos,crop=w={base_w}:h={base_h}:x='clip((iw-{base_w})*({x_frac}),0,iw-{base_w})':y='clip((ih-{base_h})*({y_frac}),0,ih-{base_h})'"
         )
     };
 
@@ -940,24 +940,65 @@ fn write_ass_captions(
 
 pub fn compute_output_dimensions(project: &Project, req: &ExportRequest) -> (u32, u32) {
     let even = |v: f64| -> u32 { ((v / 2.0).round() as u32 * 2).max(2) };
-    match req.shape.as_str() {
-        "vertical" => {
+    if let (Some(w), Some(h)) = (req.width, req.height) {
+        return (even(w as f64), even(h as f64));
+    }
+    let shape = req.shape.to_ascii_lowercase();
+    match shape.as_str() {
+        "landscape" | "16:9" | "16x9" => {
+            let h = req.height.unwrap_or(1080) as f64;
+            (even(h * 16.0 / 9.0), even(h))
+        }
+        "vertical" | "9:16" | "9x16" => {
             let w = req.height.unwrap_or(1080) as f64;
             (even(w), even(w * 16.0 / 9.0))
         }
-        "square" => {
+        "square" | "1:1" | "1x1" => {
             let s = req.height.unwrap_or(1080) as f64;
             (even(s), even(s))
         }
-        "portrait" => {
+        "portrait" | "4:5" | "4x5" => {
             let w = req.height.unwrap_or(1080) as f64;
             (even(w), even(w * 5.0 / 4.0))
+        }
+        "portrait34" | "3:4" | "3x4" => {
+            let w = req.height.unwrap_or(1080) as f64;
+            (even(w), even(w * 4.0 / 3.0))
+        }
+        "classic43" | "4:3" | "4x3" => {
+            let h = req.height.unwrap_or(1080) as f64;
+            (even(h * 4.0 / 3.0), even(h))
+        }
+        "cinema" | "21:9" | "21x9" => {
+            let h = req.height.unwrap_or(1080) as f64;
+            (even(h * 21.0 / 9.0), even(h))
         }
         _ => {
             let h = req.height.unwrap_or(project.height) as f64;
             let aspect = project.width as f64 / project.height.max(1) as f64;
             (even(h * aspect), even(h))
         }
+    }
+}
+
+fn infer_container_format(req: &ExportRequest) -> String {
+    if let Some(ref fmt) = req.format {
+        let f = fmt.trim().to_ascii_lowercase();
+        if !f.is_empty() && f != "auto" {
+            return f;
+        }
+    }
+    match Path::new(&req.output_path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("mov") => "mov".to_string(),
+        Some("mkv") => "mkv".to_string(),
+        Some("webm") => "webm".to_string(),
+        Some("gif") => "gif".to_string(),
+        _ => "mp4".to_string(),
     }
 }
 
@@ -1151,16 +1192,21 @@ fn build_visual_clip_stream(
     Some((pos_x_frac, pos_y_frac))
 }
 
-pub async fn export_project<F>(
+#[allow(clippy::too_many_arguments)]
+pub async fn export_project<F, S>(
     ffmpeg: &str,
     project: &Project,
     req: &ExportRequest,
     runtime: &RuntimeInfo,
     fonts: &[FontInfo],
+    nvenc_semaphore: Option<std::sync::Arc<tokio::sync::Semaphore>>,
+    mut cancel_rx: tokio::sync::watch::Receiver<bool>,
     mut on_progress: F,
+    mut on_state: S,
 ) -> Result<(String, f64)>
 where
     F: FnMut(f64) + Send,
+    S: FnMut(&str) + Send,
 {
     let started = Instant::now();
     let total_dur = project.duration();
@@ -1168,6 +1214,21 @@ where
         return Err(anyhow!(
             "Timeline is empty — add at least one clip before exporting."
         ));
+    }
+
+    // Pre-flight check: fail fast with exact missing media file name instead of cryptic FFmpeg stderr
+    for clip in &project.clips {
+        if let Some(ref aid) = clip.asset_id {
+            if let Some(asset) = project.asset(aid) {
+                if !Path::new(&asset.path).exists() {
+                    return Err(anyhow!(
+                        "Missing media file on disk: {} (asset: {})",
+                        asset.path,
+                        asset.name
+                    ));
+                }
+            }
+        }
     }
 
     let (range_start, range_end) = if req.range_only {
@@ -1182,15 +1243,27 @@ where
     };
     let export_dur = (range_end - range_start).max(0.05);
     let (out_w, out_h) = compute_output_dimensions(project, req);
-    let fps = project.fps.clamp(12.0, 120.0);
+    let fps = req.fps.unwrap_or(project.fps).clamp(12.0, 120.0);
+    let container = infer_container_format(req);
 
-    let encoder = match req.codec.as_str() {
-        "h264_nvenc" if runtime.nvenc_h264 => "h264_nvenc",
-        "hevc_nvenc" if runtime.nvenc_hevc => "hevc_nvenc",
-        "h264_qsv" if runtime.qsv_h264 => "h264_qsv",
-        "libx264" => "libx264",
-        _ if runtime.nvenc_h264 => "h264_nvenc",
-        _ => "libx264",
+    let preferred_encoder = if container == "gif" || req.codec == "gif" {
+        "gif"
+    } else if container == "webm" || req.codec == "vp9" || req.codec == "libvpx-vp9" {
+        "vp9"
+    } else if req.codec == "prores" || req.codec == "prores_ks" {
+        "prores"
+    } else if req.codec == "libx265" {
+        "libx265"
+    } else {
+        match req.codec.as_str() {
+            "h264_nvenc" if runtime.nvenc_h264 => "h264_nvenc",
+            "hevc_nvenc" if runtime.nvenc_hevc => "hevc_nvenc",
+            "hevc_nvenc" => "libx265",
+            "h264_qsv" if runtime.qsv_h264 => "h264_qsv",
+            "libx264" => "libx264",
+            _ if runtime.nvenc_h264 => "h264_nvenc",
+            _ => "libx264",
+        }
     };
 
     let video_tracks: Vec<&str> = project
@@ -1684,140 +1757,324 @@ where
         };
 
         if let Some(target_lufs) = req.loudness_lufs {
+            // loudnorm internally upsamples to 96/192 kHz; explicitly resample back to standard 48 kHz stereo
             filter_parts.push(format!(
-                "[{mixed_lbl}]loudnorm=I={target_lufs:.1}:TP=-1.5:LRA=11[aout]"
+                "[{mixed_lbl}]loudnorm=I={target_lufs:.1}:TP=-1.5:LRA=11,aresample=48000,aformat=sample_rates=48000:channel_layouts=stereo[aout]"
             ));
         } else {
-            filter_parts.push(format!("[{mixed_lbl}]anull[aout]"));
+            filter_parts.push(format!(
+                "[{mixed_lbl}]aformat=sample_rates=48000:channel_layouts=stereo[aout]"
+            ));
         }
     }
 
-    args.extend(["-filter_complex".into(), filter_parts.join(";")]);
-    args.extend(["-map".into(), "[vout]".into()]);
-    if has_audio_out {
-        args.extend(["-map".into(), "[aout]".into()]);
-    }
+    let is_gif = preferred_encoder == "gif";
+    let video_out_label = if is_gif {
+        let gif_fps = fps.min(15.0);
+        filter_parts.push(format!(
+            "[vout]fps={gif_fps:.2},split[gs0][gs1];[gs0]palettegen=stats_mode=diff[gp];[gs1][gp]paletteuse=dither=bayer[vgif]"
+        ));
+        "[vgif]"
+    } else {
+        "[vout]"
+    };
 
-    let is_high = req.quality != "web";
-    match encoder {
-        "h264_nvenc" => {
-            args.extend([
-                "-c:v".into(),
-                "h264_nvenc".into(),
-                "-preset".into(),
-                if is_high { "p5" } else { "p3" }.into(),
-                "-rc".into(),
-                "vbr".into(),
-                "-cq".into(),
-                if is_high { "19" } else { "24" }.into(),
-                "-b:v".into(),
-                "0".into(),
-            ]);
-        }
-        "hevc_nvenc" => {
-            args.extend([
-                "-c:v".into(),
-                "hevc_nvenc".into(),
-                "-preset".into(),
-                if is_high { "p5" } else { "p3" }.into(),
-                "-rc".into(),
-                "vbr".into(),
-                "-cq".into(),
-                if is_high { "21" } else { "26" }.into(),
-                "-b:v".into(),
-                "0".into(),
-                "-tag:v".into(),
-                "hvc1".into(),
-            ]);
-        }
-        "h264_qsv" => {
-            args.extend([
-                "-c:v".into(),
-                "h264_qsv".into(),
-                "-global_quality".into(),
-                if is_high { "20" } else { "25" }.into(),
-            ]);
-        }
-        _ => {
-            args.extend([
-                "-c:v".into(),
-                "libx264".into(),
-                "-preset".into(),
-                if is_high { "medium" } else { "veryfast" }.into(),
-                "-crf".into(),
-                if is_high { "18" } else { "23" }.into(),
-            ]);
-        }
-    }
+    // Write filtergraph to a UTF-8 script file so Windows CreateProcessW never hits the 32KB command-line limit!
+    let fc_script_path = cache_dir().join(format!("fc_{}.txt", Uuid::new_v4()));
+    std::fs::write(&fc_script_path, filter_parts.join(";\n").as_bytes())
+        .context("Failed to write FFmpeg filter_complex_script")?;
 
-    if has_audio_out {
-        args.extend([
-            "-c:a".into(),
-            "aac".into(),
-            "-b:a".into(),
-            if is_high { "256k" } else { "160k" }.into(),
-        ]);
+    let mut base_args = args;
+    base_args.extend([
+        "-filter_complex_script".into(),
+        fc_script_path.to_string_lossy().to_string(),
+    ]);
+    base_args.extend(["-map".into(), video_out_label.into()]);
+    if has_audio_out && !is_gif {
+        base_args.extend(["-map".into(), "[aout]".into()]);
     }
 
     if let Some(parent) = Path::new(&req.output_path).parent() {
         let _ = std::fs::create_dir_all(parent);
     }
 
-    args.extend([
-        "-movflags".into(),
-        "+faststart".into(),
-        "-progress".into(),
-        "pipe:1".into(),
-        req.output_path.clone(),
-    ]);
+    let is_draft = req.quality == "draft";
+    let is_high = req.quality == "high";
+    let encoders_to_try: Vec<&str> = match preferred_encoder {
+        "gif" => vec!["gif"],
+        "vp9" => vec!["vp9"],
+        "prores" => vec!["prores"],
+        "libx264" => vec!["libx264"],
+        "libx265" => vec!["libx265", "libx264"],
+        "hevc_nvenc" => vec!["hevc_nvenc", "libx265", "libx264"],
+        other => vec![other, "libx264"],
+    };
 
-    let mut cmd = AsyncCommand::new(ffmpeg);
-    apply_no_window_async(&mut cmd);
-    let mut child = cmd
-        .args(&args)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .context("Failed to spawn ffmpeg export process")?;
+    let mut last_err = String::new();
+    let mut final_encoder_label = String::new();
+    let mut succeeded = false;
 
-    let stdout = child.stdout.take().ok_or_else(|| anyhow!("No ffmpeg stdout"))?;
-    let stderr = child.stderr.take().ok_or_else(|| anyhow!("No ffmpeg stderr"))?;
-
-    let stderr_handle = tokio::spawn(async move {
-        let mut err_buf = String::new();
-        let mut reader = BufReader::new(stderr);
-        let mut line = String::new();
-        while reader.read_line(&mut line).await.unwrap_or(0) > 0 {
-            err_buf.push_str(&line);
-            line.clear();
+    for (attempt_idx, encoder) in encoders_to_try.iter().enumerate() {
+        if *cancel_rx.borrow() {
+            let _ = std::fs::remove_file(&fc_script_path);
+            if let Some(ref p) = temp_ass_path {
+                let _ = std::fs::remove_file(p);
+            }
+            return Err(anyhow!("Export cancelled by user"));
         }
-        err_buf
-    });
 
-    let mut reader = BufReader::new(stdout);
-    let mut line = String::new();
-    while reader.read_line(&mut line).await.unwrap_or(0) > 0 {
-        if let Some(val) = line.strip_prefix("out_time_us=") {
-            if let Ok(us) = val.trim().parse::<f64>() {
-                let sec = us / 1_000_000.0;
-                on_progress((sec / export_dur).clamp(0.0, 0.99));
+        // Acquire GPU NVENC concurrency permit so simultaneous batch sessions never exhaust GeForce NVENC slots!
+        let _nvenc_permit = if matches!(*encoder, "h264_nvenc" | "hevc_nvenc") {
+            if let Some(ref sem) = nvenc_semaphore {
+                if sem.available_permits() == 0 {
+                    on_state("queued");
+                }
+                let acquired = tokio::select! {
+                    p = sem.clone().acquire_owned() => p.ok(),
+                    _ = cancel_rx.changed() => None,
+                };
+                if *cancel_rx.borrow() || acquired.is_none() {
+                    let _ = std::fs::remove_file(&fc_script_path);
+                    if let Some(ref p) = temp_ass_path {
+                        let _ = std::fs::remove_file(p);
+                    }
+                    return Err(anyhow!("Export cancelled by user"));
+                }
+                on_state("running");
+                acquired
+            } else {
+                on_state("running");
+                None
+            }
+        } else {
+            on_state("running");
+            None
+        };
+
+        let mut run_args = base_args.clone();
+        match *encoder {
+            "h264_nvenc" => {
+                run_args.extend([
+                    "-c:v".into(),
+                    "h264_nvenc".into(),
+                    "-preset".into(),
+                    if is_draft { "p1" } else if is_high { "p5" } else { "p3" }.into(),
+                    "-rc".into(),
+                    "vbr".into(),
+                    "-cq".into(),
+                    if is_draft { "28" } else if is_high { "19" } else { "24" }.into(),
+                    "-b:v".into(),
+                    "0".into(),
+                ]);
+            }
+            "hevc_nvenc" => {
+                run_args.extend([
+                    "-c:v".into(),
+                    "hevc_nvenc".into(),
+                    "-preset".into(),
+                    if is_draft { "p1" } else if is_high { "p5" } else { "p3" }.into(),
+                    "-rc".into(),
+                    "vbr".into(),
+                    "-cq".into(),
+                    if is_draft { "30" } else if is_high { "21" } else { "26" }.into(),
+                    "-b:v".into(),
+                    "0".into(),
+                    "-tag:v".into(),
+                    "hvc1".into(),
+                ]);
+            }
+            "h264_qsv" => {
+                run_args.extend([
+                    "-c:v".into(),
+                    "h264_qsv".into(),
+                    "-global_quality".into(),
+                    if is_draft { "28" } else if is_high { "20" } else { "25" }.into(),
+                ]);
+            }
+            "libx265" => {
+                run_args.extend([
+                    "-c:v".into(),
+                    "libx265".into(),
+                    "-preset".into(),
+                    if is_draft { "ultrafast" } else if is_high { "medium" } else { "fast" }.into(),
+                    "-crf".into(),
+                    if is_draft { "29" } else if is_high { "22" } else { "26" }.into(),
+                    "-tag:v".into(),
+                    "hvc1".into(),
+                ]);
+            }
+            "prores" => {
+                run_args.extend([
+                    "-c:v".into(),
+                    "prores_ks".into(),
+                    "-profile:v".into(),
+                    if is_high { "3" } else if is_draft { "0" } else { "2" }.into(),
+                    "-pix_fmt".into(),
+                    "yuv422p10le".into(),
+                ]);
+            }
+            "vp9" => {
+                run_args.extend([
+                    "-c:v".into(),
+                    "libvpx-vp9".into(),
+                    "-b:v".into(),
+                    "0".into(),
+                    "-crf".into(),
+                    if is_draft { "38" } else if is_high { "26" } else { "32" }.into(),
+                    "-deadline".into(),
+                    "good".into(),
+                    "-cpu-used".into(),
+                    if is_draft { "6" } else { "4" }.into(),
+                    "-row-mt".into(),
+                    "1".into(),
+                ]);
+            }
+            "gif" => {
+                run_args.extend(["-loop".into(), "0".into()]);
+            }
+            _ => {
+                run_args.extend([
+                    "-c:v".into(),
+                    "libx264".into(),
+                    "-preset".into(),
+                    if is_draft { "ultrafast" } else if is_high { "medium" } else { "veryfast" }.into(),
+                    "-crf".into(),
+                    if is_draft { "27" } else if is_high { "18" } else { "23" }.into(),
+                ]);
             }
         }
-        line.clear();
+
+        if has_audio_out && !is_gif {
+            match *encoder {
+                "vp9" => {
+                    run_args.extend([
+                        "-c:a".into(),
+                        "libopus".into(),
+                        "-ar".into(),
+                        "48000".into(),
+                        "-b:a".into(),
+                        if is_high { "192k" } else { "128k" }.into(),
+                    ]);
+                }
+                "prores" => {
+                    run_args.extend([
+                        "-c:a".into(),
+                        "pcm_s16le".into(),
+                        "-ar".into(),
+                        "48000".into(),
+                    ]);
+                }
+                _ => {
+                    run_args.extend([
+                        "-c:a".into(),
+                        "aac".into(),
+                        "-ar".into(),
+                        "48000".into(),
+                        "-b:a".into(),
+                        if is_high { "256k" } else { "160k" }.into(),
+                    ]);
+                }
+            }
+        }
+
+        if matches!(container.as_str(), "mp4" | "mov") && !is_gif {
+            run_args.extend(["-movflags".into(), "+faststart".into()]);
+        }
+
+        run_args.extend([
+            "-progress".into(),
+            "pipe:1".into(),
+            req.output_path.clone(),
+        ]);
+
+        let mut cmd = AsyncCommand::new(ffmpeg);
+        apply_no_window_async(&mut cmd);
+        let mut child = cmd
+            .args(&run_args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .context("Failed to spawn ffmpeg export process")?;
+
+        let stdout = child.stdout.take().ok_or_else(|| anyhow!("No ffmpeg stdout"))?;
+        let stderr = child.stderr.take().ok_or_else(|| anyhow!("No ffmpeg stderr"))?;
+
+        let stderr_handle = tokio::spawn(async move {
+            let mut err_buf = String::new();
+            let mut reader = BufReader::new(stderr);
+            let mut line = String::new();
+            while reader.read_line(&mut line).await.unwrap_or(0) > 0 {
+                err_buf.push_str(&line);
+                line.clear();
+            }
+            err_buf
+        });
+
+        let mut reader = BufReader::new(stdout);
+        let mut line = String::new();
+        let mut was_cancelled = false;
+
+        loop {
+            line.clear();
+            tokio::select! {
+                _ = cancel_rx.changed() => {
+                    if *cancel_rx.borrow() {
+                        was_cancelled = true;
+                        let _ = child.kill().await;
+                        break;
+                    }
+                }
+                read_res = reader.read_line(&mut line) => {
+                    match read_res {
+                        Ok(0) | Err(_) => break,
+                        Ok(_) => {
+                            if let Some(val) = line.strip_prefix("out_time_us=") {
+                                if let Ok(us) = val.trim().parse::<f64>() {
+                                    let sec = us / 1_000_000.0;
+                                    on_progress((sec / export_dur).clamp(0.0, 0.99));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let status = child.wait().await?;
+        let err_txt = stderr_handle.await.unwrap_or_default();
+
+        if was_cancelled {
+            let _ = std::fs::remove_file(&req.output_path);
+            let _ = std::fs::remove_file(&fc_script_path);
+            if let Some(ref p) = temp_ass_path {
+                let _ = std::fs::remove_file(p);
+            }
+            return Err(anyhow!("Export cancelled by user"));
+        }
+
+        if status.success() {
+            final_encoder_label = if attempt_idx > 0 {
+                format!("{encoder} (fallback from {preferred_encoder})")
+            } else {
+                (*encoder).to_string()
+            };
+            succeeded = true;
+            break;
+        } else {
+            last_err = format!("FFmpeg export failed ({encoder}): {}", err_txt.trim());
+            on_progress(0.0);
+        }
     }
 
-    let status = child.wait().await?;
-    let err_txt = stderr_handle.await.unwrap_or_default();
+    let _ = std::fs::remove_file(&fc_script_path);
     if let Some(p) = temp_ass_path {
         let _ = std::fs::remove_file(p);
     }
-    if !status.success() {
-        return Err(anyhow!(
-            "FFmpeg export failed ({encoder}): {}",
-            err_txt.trim()
-        ));
+
+    if !succeeded {
+        return Err(anyhow!("{last_err}"));
     }
 
     on_progress(1.0);
-    Ok((encoder.to_string(), started.elapsed().as_secs_f64()))
+    Ok((final_encoder_label, started.elapsed().as_secs_f64()))
 }

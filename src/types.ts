@@ -281,11 +281,41 @@ export interface TtsRequest {
 export interface ExportJobStatus {
   id: string;
   outputPath: string;
-  state: "running" | "done" | "failed" | "cancelled";
+  state: "queued" | "running" | "done" | "failed" | "cancelled";
   progress: number;
   encoderUsed: string;
   message?: string | null;
   elapsedSecs: number;
+}
+
+export interface SessionSummary {
+  id: string;
+  title: string;
+  agentName: string;
+  color: string;
+  mcpEndpoint: string;
+  projectName: string;
+  width: number;
+  height: number;
+  fps: number;
+  assetCount: number;
+  clipCount: number;
+  captionCount: number;
+  duration: number;
+  status: "idle" | "editing" | "queued" | "exporting" | "done" | "error";
+  lastAction: string;
+  lastActiveMs: number;
+  previewAssetId?: string | null;
+  activeExport?: ExportJobStatus | null;
+}
+
+export interface StudioOverview {
+  activeSessionId: string;
+  headless: boolean;
+  serverPort: number;
+  maxNvenc: number;
+  pid: number;
+  sessions: SessionSummary[];
 }
 
 export interface McpLogEntry {
@@ -303,6 +333,7 @@ export interface LookPresetInfo {
 }
 
 export interface Snapshot {
+  sessionId?: string;
   project: Project;
   playhead: number;
   duration: number;
@@ -317,14 +348,34 @@ export interface Snapshot {
   exportJobs: ExportJobStatus[];
   mcpLogs: McpLogEntry[];
   looks: LookPresetInfo[];
+  hasAutosave?: boolean;
 }
 
 export interface ExportRequest {
   outputPath: string;
-  shape: "original" | "vertical" | "square" | "portrait";
+  shape:
+    | "original"
+    | "landscape"
+    | "vertical"
+    | "square"
+    | "portrait"
+    | "portrait34"
+    | "classic43"
+    | "cinema";
+  width?: number | null;
   height?: number | null;
-  codec: "h264_nvenc" | "hevc_nvenc" | "libx264";
-  quality: "high" | "web";
+  fps?: number | null;
+  format?: "auto" | "mp4" | "mov" | "mkv" | "webm" | "gif" | null;
+  codec:
+    | "h264_nvenc"
+    | "hevc_nvenc"
+    | "h264_qsv"
+    | "libx264"
+    | "libx265"
+    | "prores"
+    | "vp9"
+    | "gif";
+  quality: "high" | "web" | "draft";
   loudnessLufs?: number | null;
   rangeOnly: boolean;
   includeAudio: boolean;

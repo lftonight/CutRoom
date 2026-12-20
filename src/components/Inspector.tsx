@@ -48,6 +48,7 @@ import {
   TtsRequest,
   VoiceInfo,
 } from "../types";
+import { useI18n } from "../i18n";
 
 interface InspectorProps {
   project: Project;
@@ -100,6 +101,7 @@ interface InspectorProps {
   onDeleteCaption: (id: string) => void;
   onSetCaptionStyle: (style: CaptionStyle, hidden?: boolean) => void;
   onImportSrt: () => void;
+  onExportSrt: () => void;
   onGenerateVoiceover: (req: TtsRequest) => Promise<void>;
   onSetSequence: (width: number, height: number, fps: number, name: string) => void;
   onSeek: (t: number) => void;
@@ -109,23 +111,15 @@ interface InspectorProps {
   onRunSwarmDemo?: () => void;
 }
 
-const ANIM_OPTIONS: Array<{ v: TextAnimation; l: string }> = [
-  { v: "none", l: "无动效" },
-  { v: "fade", l: "淡入淡出" },
-  { v: "pop", l: "弹入 Pop" },
-  { v: "slideUp", l: "上滑入场" },
-  { v: "slideLeft", l: "左滑入场" },
-  { v: "typewriter", l: "打字机" },
-];
-
 /** Interactive Pro Color Wheel (Editroom / DaVinci style) */
 const ColorWheel: React.FC<{
   label: string;
+  tooltip: string;
   nx: number; // -1 .. 1
   ny: number; // -1 .. 1
   onChange: (nx: number, ny: number) => void;
   onReset: () => void;
-}> = ({ label, nx, ny, onChange, onReset }) => {
+}> = ({ label, tooltip, nx, ny, onChange, onReset }) => {
   const ringRef = useRef<HTMLDivElement | null>(null);
 
   const updateFromClient = (clientX: number, clientY: number) => {
@@ -165,7 +159,7 @@ const ColorWheel: React.FC<{
       <div
         ref={ringRef}
         className="color-wheel-ring"
-        title={`拖动调节 ${label} · 双击复位`}
+        title={tooltip}
         onMouseDown={handleMouseDown}
         onDoubleClick={onReset}
       >
@@ -222,6 +216,7 @@ export const Inspector: React.FC<InspectorProps> = ({
   onDeleteCaption,
   onSetCaptionStyle,
   onImportSrt,
+  onExportSrt,
   onGenerateVoiceover,
   onSetSequence,
   onSeek,
@@ -230,6 +225,27 @@ export const Inspector: React.FC<InspectorProps> = ({
   onToggleAgentCursors,
   onRunSwarmDemo,
 }) => {
+  const {
+    t,
+    trMotion,
+    trMotionDesc,
+    trTransition,
+    trSfx,
+    trSfxDesc,
+    trLookDesc,
+    trCategory,
+  } = useI18n();
+  const animOptions = useMemo<Array<{ v: TextAnimation; l: string }>>(
+    () => [
+      { v: "none", l: t.animNone },
+      { v: "fade", l: t.animFade },
+      { v: "pop", l: t.animPop },
+      { v: "slideUp", l: t.animSlideUp },
+      { v: "slideLeft", l: t.animSlideLeft },
+      { v: "typewriter", l: t.animTypewriter },
+    ],
+    [t]
+  );
   const tab = activeTab;
   const setTab = onTabChange;
   const [fxSubTab, setFxSubTab] = useState<"motion" | "transition" | "sfx">("motion");
@@ -385,25 +401,25 @@ export const Inspector: React.FC<InspectorProps> = ({
             className={`tab-btn ${tab === "inspector" ? "active" : ""}`}
             onClick={() => setTab("inspector")}
           >
-            <Sliders size={11} /> 属性
+            <Sliders size={11} /> {t.tabInspector}
           </button>
           <button
             className={`tab-btn ${tab === "fx" ? "active" : ""}`}
             onClick={() => setTab("fx")}
           >
-            <Wand2 size={11} /> 特效·音效
+            <Wand2 size={11} /> {t.tabFx}
           </button>
           <button
             className={`tab-btn ${tab === "voice" ? "active" : ""}`}
             onClick={() => setTab("voice")}
           >
-            <Mic size={11} /> 配音·字幕
+            <Mic size={11} /> {t.tabVoice}
           </button>
           <button
             className={`tab-btn ${tab === "mcp" ? "active" : ""}`}
             onClick={() => setTab("mcp")}
           >
-            <Bot size={11} /> MCP
+            <Bot size={11} /> {t.tabMcp}
           </button>
         </div>
       </div>
@@ -417,19 +433,19 @@ export const Inspector: React.FC<InspectorProps> = ({
                 className={`look-chip ${fxSubTab === "motion" ? "active" : ""}`}
                 onClick={() => setFxSubTab("motion")}
               >
-                运镜 ({motions.length})
+                {t.fxMotionTab(motions.length)}
               </button>
               <button
                 className={`look-chip ${fxSubTab === "transition" ? "active" : ""}`}
                 onClick={() => setFxSubTab("transition")}
               >
-                转场 ({transitions.length})
+                {t.fxTransitionTab(transitions.length)}
               </button>
               <button
                 className={`look-chip ${fxSubTab === "sfx" ? "active" : ""}`}
                 onClick={() => setFxSubTab("sfx")}
               >
-                音效 ({sfxCatalog.length})
+                {t.fxSfxTab(sfxCatalog.length)}
               </button>
             </div>
 
@@ -448,7 +464,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                       marginBottom: 10,
                     }}
                   >
-                    请在下方时间线先点选一个 <b>视频 / 图片</b> 片段，再一键套用运镜特效。
+                    {t.selectVisualClipFirst}
                   </div>
                 ) : (
                   <div
@@ -461,16 +477,16 @@ export const Inspector: React.FC<InspectorProps> = ({
                     }}
                   >
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
-                      <span style={{ fontSize: 11, fontWeight: 600, color: "#c4b5fd" }}>
-                        当前片段：{selectedClip?.name}
+                      <span style={{ fontSize: 11, fontWeight: 600, color: "#e4e4e7", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                        {t.currentClip}: {selectedClip?.name}
                       </span>
                       {clipMotion && (
                         <button
                           className="pill"
-                          style={{ cursor: "pointer" }}
+                          style={{ cursor: "pointer", flexShrink: 0 }}
                           onClick={() => onSetMotion(selectedClip!.id, null)}
                         >
-                          清除运镜
+                          {t.clearMotion}
                         </button>
                       )}
                     </div>
@@ -478,7 +494,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
                         <div className="field" style={{ marginBottom: 0 }}>
                           <div className="field-row">
-                            <span>幅度</span>
+                            <span>{t.motionIntensity}</span>
                             <span className="tabular">{clipMotion.intensity.toFixed(1)}x</span>
                           </div>
                           <input
@@ -497,7 +513,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                         </div>
                         <div className="field" style={{ marginBottom: 0 }}>
                           <div className="field-row">
-                            <span>速度</span>
+                            <span>{t.motionSpeed}</span>
                             <span className="tabular">{clipMotion.speed.toFixed(1)}x</span>
                           </div>
                           <input
@@ -521,15 +537,17 @@ export const Inspector: React.FC<InspectorProps> = ({
 
                 {motionGroups.map(([cat, list]) => (
                   <div key={cat} style={{ marginBottom: 10 }}>
-                    <div className="section-title" style={{ marginTop: 4 }}>{cat}</div>
+                    <div className="section-title" style={{ marginTop: 4 }}>{trCategory(cat)}</div>
                     <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 5 }}>
                       {list.map((m) => {
                         const active = clipMotion?.preset === m.id;
+                        const dispName = trMotion(m.id, m.name);
+                        const dispDesc = trMotionDesc(m.id, m.description);
                         return (
                           <button
                             key={m.id}
                             className={`look-chip ${active ? "active" : ""}`}
-                            title={m.description}
+                            title={dispDesc}
                             disabled={!isVisualSelected}
                             style={{
                               textAlign: "left",
@@ -545,17 +563,17 @@ export const Inspector: React.FC<InspectorProps> = ({
                               });
                             }}
                           >
-                            <div style={{ fontWeight: 600, fontSize: 11.5 }}>{m.name}</div>
+                            <div style={{ fontWeight: 600, fontSize: 11.5 }}>{dispName}</div>
                             <div
                               style={{
                                 fontSize: 9.5,
-                                color: active ? "#fde68a" : "var(--text-muted)",
+                                color: active ? "#e4e4e7" : "var(--text-muted)",
                                 whiteSpace: "nowrap",
                                 overflow: "hidden",
                                 textOverflow: "ellipsis",
                               }}
                             >
-                              {m.description}
+                              {dispDesc}
                             </div>
                           </button>
                         );
@@ -581,7 +599,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                       marginBottom: 10,
                     }}
                   >
-                    请先点选时间线上的 <b>视频 / 图片</b> 片段（特别适合相邻两个镜头之间），再选择 26 种真 FFmpeg xfade 转场。
+                    {t.selectVisualForTransition}
                   </div>
                 ) : (
                   <div
@@ -594,22 +612,22 @@ export const Inspector: React.FC<InspectorProps> = ({
                     }}
                   >
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
-                      <span style={{ fontSize: 11, fontWeight: 600, color: "#fde68a" }}>
-                        入场转场：{selectedClip?.name}
+                      <span style={{ fontSize: 11, fontWeight: 600, color: "#e4e4e7", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                        {t.entryTransition}: {selectedClip?.name}
                       </span>
                       {selectedClip?.transitionIn && (
                         <button
                           className="pill"
-                          style={{ cursor: "pointer" }}
+                          style={{ cursor: "pointer", flexShrink: 0 }}
                           onClick={() => onSetTransition(selectedClip.id, null)}
                         >
-                          清除转场
+                          {t.clearTransition}
                         </button>
                       )}
                     </div>
                     <div className="field" style={{ marginBottom: 0 }}>
                       <div className="field-row">
-                        <span>转场时长</span>
+                        <span>{t.transitionDur}</span>
                         <span className="tabular">
                           {(selectedClip?.transitionIn?.duration ?? 0.5).toFixed(2)}s
                         </span>
@@ -635,7 +653,7 @@ export const Inspector: React.FC<InspectorProps> = ({
 
                 {transitionGroups.map(([cat, list]) => (
                   <div key={cat} style={{ marginBottom: 10 }}>
-                    <div className="section-title" style={{ marginTop: 4 }}>{cat}</div>
+                    <div className="section-title" style={{ marginTop: 4 }}>{trCategory(cat)}</div>
                     <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 5 }}>
                       {list.map((tr) => {
                         const active = selectedClip?.transitionIn?.kind === tr.id;
@@ -653,7 +671,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                               });
                             }}
                           >
-                            {tr.name}
+                            {trTransition(tr.id, tr.name)}
                           </button>
                         );
                       })}
@@ -681,12 +699,12 @@ export const Inspector: React.FC<InspectorProps> = ({
                   }}
                 >
                   <Volume2 size={13} color="#34d399" />
-                  <span>CC0 开源无版权 · 48kHz 立体声 · 点击试听或铺至播放头 ({playhead.toFixed(1)}s)</span>
+                  <span>{t.sfxBanner(playhead.toFixed(1))}</span>
                 </div>
 
                 {sfxGroups.map(([cat, list]) => (
                   <div key={cat} style={{ marginBottom: 10 }}>
-                    <div className="section-title" style={{ marginTop: 4 }}>{cat}</div>
+                    <div className="section-title" style={{ marginTop: 4 }}>{trCategory(cat)}</div>
                     <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
                       {list.map((s) => {
                         const isPlaying = playingSfxId === s.id;
@@ -707,7 +725,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                           >
                             <div style={{ minWidth: 0, flex: 1 }}>
                               <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
-                                <span style={{ fontSize: 11.5, fontWeight: 600 }}>{s.name}</span>
+                                <span style={{ fontSize: 11.5, fontWeight: 600 }}>{trSfx(s.id, s.name)}</span>
                                 <span className="tabular" style={{ fontSize: 9.5, color: "var(--text-muted)" }}>
                                   {s.duration.toFixed(2)}s
                                 </span>
@@ -721,13 +739,13 @@ export const Inspector: React.FC<InspectorProps> = ({
                                   textOverflow: "ellipsis",
                                 }}
                               >
-                                {s.description}
+                                {trSfxDesc(s.id, s.description)}
                               </div>
                             </div>
                             <div style={{ display: "flex", alignItems: "center", gap: 4, flexShrink: 0 }}>
                               <button
                                 className="btn-icon"
-                                title={isPlaying ? "停止试听" : "试听音效"}
+                                title={isPlaying ? t.sfxStop : t.sfxAudition}
                                 style={{
                                   width: 24,
                                   height: 24,
@@ -742,11 +760,11 @@ export const Inspector: React.FC<InspectorProps> = ({
                                 className="btn"
                                 disabled={isAdding}
                                 style={{ padding: "3px 7px", fontSize: 10.5 }}
-                                title="插入到当前播放头位置"
+                                title={t.sfxPlaceTitle}
                                 onClick={() => handleInsertSfx(s.id)}
                               >
                                 <Plus size={10} />
-                                {isAdding ? "..." : "铺轨"}
+                                {isAdding ? "..." : t.sfxPlace}
                               </button>
                             </div>
                           </div>
@@ -762,12 +780,12 @@ export const Inspector: React.FC<InspectorProps> = ({
 
         {/* TAB 2: VOICEOVER & CAPTIONS STUDIO */}
         {tab === "voice" && (
-          <div>
-            <div className="section-title">一键 AI 配音 (离线 Windows / 自定义 TTS)</div>
+          <div data-agent-target="inspector-voice">
+            <div className="section-title">{t.ttsStudioTitle}</div>
             <div className="field">
               <textarea
                 rows={4}
-                placeholder="输入配音旁白文案，生成后自动铺到音轨并生成同步字幕..."
+                placeholder={t.ttsPlaceholder}
                 value={ttsText}
                 onChange={(e) => setTtsText(e.target.value)}
                 style={{
@@ -788,7 +806,7 @@ export const Inspector: React.FC<InspectorProps> = ({
             <div style={{ display: "grid", gridTemplateColumns: "1.4fr 1fr", gap: 6, marginBottom: 8 }}>
               <div className="field" style={{ marginBottom: 0 }}>
                 <div className="field-row">
-                  <span>配音音色</span>
+                  <span>{t.ttsVoice}</span>
                 </div>
                 <select value={ttsVoice} onChange={(e) => setTtsVoice(e.target.value)}>
                   {voices.map((v) => (
@@ -800,12 +818,12 @@ export const Inspector: React.FC<InspectorProps> = ({
               </div>
               <div className="field" style={{ marginBottom: 0 }}>
                 <div className="field-row">
-                  <span>目标音轨</span>
+                  <span>{t.ttsTrack}</span>
                 </div>
                 <select value={ttsTrack} onChange={(e) => setTtsTrack(e.target.value)}>
-                  {audioTracks.map((t) => (
-                    <option key={t.id} value={t.name}>
-                      {t.name}
+                  {audioTracks.map((tr) => (
+                    <option key={tr.id} value={tr.name}>
+                      {tr.name}
                     </option>
                   ))}
                 </select>
@@ -814,7 +832,7 @@ export const Inspector: React.FC<InspectorProps> = ({
 
             <div className="field">
               <div className="field-row">
-                <span>语速 (Rate)</span>
+                <span>{t.ttsSpeed}</span>
                 <span className="tabular">{ttsRate.toFixed(2)}x</span>
               </div>
               <input
@@ -843,7 +861,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                 checked={ttsCaption}
                 onChange={(e) => setTtsCaption(e.target.checked)}
               />
-              同时在 CC 字幕轨生成对应字幕
+              {t.ttsAutoCap}
             </label>
 
             <button
@@ -853,7 +871,7 @@ export const Inspector: React.FC<InspectorProps> = ({
               onClick={submitVoiceover}
             >
               <Mic size={13} />
-              <span>{ttsBusy ? "正在合成配音..." : "生成配音并铺到时间线"}</span>
+              <span>{ttsBusy ? t.ttsGenerating : t.ttsSubmit}</span>
             </button>
 
             <button
@@ -865,7 +883,7 @@ export const Inspector: React.FC<InspectorProps> = ({
               }}
               onClick={() => setShowCustomTts((v) => !v)}
             >
-              {showCustomTts ? "收起外部 TTS 接口配置" : "高级：接入 CosyVoice / Kokoro / OpenAI TTS"}
+              {showCustomTts ? t.ttsCustomCollapse : t.ttsCustomExpand}
             </button>
 
             {showCustomTts && (
@@ -879,7 +897,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                 }}
               >
                 <div className="field">
-                  <div className="field-row"><span>API 地址 (/v1/audio/speech)</span></div>
+                  <div className="field-row"><span>{t.ttsEndpoint}</span></div>
                   <input
                     type="text"
                     placeholder="http://127.0.0.1:8880/v1/audio/speech"
@@ -890,13 +908,13 @@ export const Inspector: React.FC<InspectorProps> = ({
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
                   <input
                     type="text"
-                    placeholder="Model (tts-1)"
+                    placeholder={t.ttsModel}
                     value={apiModel}
                     onChange={(e) => setApiModel(e.target.value)}
                   />
                   <input
                     type="text"
-                    placeholder="API Key (可选)"
+                    placeholder={t.ttsApiKey}
                     value={apiKey}
                     onChange={(e) => setApiKey(e.target.value)}
                   />
@@ -905,23 +923,33 @@ export const Inspector: React.FC<InspectorProps> = ({
             )}
 
             {/* Captions Style & Quick Manager */}
-            <div className="section-title" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <div className="section-title" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 4 }}>
               <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-                <Captions size={12} /> 全局字幕样式 ({project.captions.length})
+                <Captions size={12} /> {t.ccTrackTitle(project.captions.length)}
               </span>
-              <button className="pill" style={{ cursor: "pointer" }} onClick={onImportSrt}>
-                导入 SRT
-              </button>
+              <span style={{ display: "inline-flex", gap: 4 }}>
+                <button className="pill" style={{ cursor: "pointer" }} onClick={onImportSrt}>
+                  {t.importSrtShort}
+                </button>
+                <button
+                  className="pill"
+                  style={{ cursor: "pointer" }}
+                  disabled={project.captions.length === 0}
+                  onClick={onExportSrt}
+                >
+                  {t.exportSrtShort}
+                </button>
+              </span>
             </div>
 
             <div className="field">
               <div className="field-row">
-                <span>字幕字体 ({fonts.length} 款开源/系统)</span>
+                <span>{t.captionFont(fonts.length)}</span>
                 <span style={{ display: "inline-flex", gap: 4 }}>
                   <button
                     className="btn-icon"
                     style={{ width: 20, height: 20 }}
-                    title="打开开源字体目录 (可拖入任意 .ttf/.otf)"
+                    title={t.openFontsDir}
                     onClick={onOpenFontsFolder}
                   >
                     <FolderOpen size={11} />
@@ -929,7 +957,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                   <button
                     className="btn-icon"
                     style={{ width: 20, height: 20 }}
-                    title="刷新字体列表"
+                    title={t.refreshFonts}
                     onClick={onRefreshFonts}
                   >
                     <RefreshCw size={11} />
@@ -945,21 +973,21 @@ export const Inspector: React.FC<InspectorProps> = ({
                   })
                 }
               >
-                <option value="">默认 (微软雅黑 Bold)</option>
+                <option value="">{t.defaultFont}</option>
                 {customFonts.length > 0 && (
-                  <optgroup label="✨ SIL OFL 免费商用开源字体">
+                  <optgroup label={t.oflFontsGroup}>
                     {customFonts.map((f) => (
                       <option key={f.id} value={f.id}>
-                        {f.name} · [{f.category}]
+                        {f.name} · [{trCategory(f.category)}]
                       </option>
                     ))}
                   </optgroup>
                 )}
                 {systemFonts.length > 0 && (
-                  <optgroup label="💻 系统内置中英文字体">
+                  <optgroup label={t.sysFontsGroup}>
                     {systemFonts.map((f) => (
                       <option key={f.id} value={f.id}>
-                        {f.name} · [{f.category}]
+                        {f.name} · [{trCategory(f.category)}]
                       </option>
                     ))}
                   </optgroup>
@@ -969,7 +997,7 @@ export const Inspector: React.FC<InspectorProps> = ({
 
             <div className="field">
               <div className="field-row">
-                <span>字幕入场动效</span>
+                <span>{t.captionAnim}</span>
               </div>
               <select
                 value={project.captionStyle.animation}
@@ -980,7 +1008,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                   })
                 }
               >
-                {ANIM_OPTIONS.filter((o) => o.v !== "typewriter").map((o) => (
+                {animOptions.filter((o) => o.v !== "typewriter").map((o) => (
                   <option key={o.v} value={o.v}>
                     {o.l}
                   </option>
@@ -991,7 +1019,7 @@ export const Inspector: React.FC<InspectorProps> = ({
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
               <div className="field">
                 <div className="field-row">
-                  <span>字号</span>
+                  <span>{t.fontSize}</span>
                   <span className="tabular">{Math.round(project.captionStyle.fontSize)}</span>
                 </div>
                 <input
@@ -1009,7 +1037,7 @@ export const Inspector: React.FC<InspectorProps> = ({
               </div>
               <div className="field">
                 <div className="field-row">
-                  <span>底部位置 Y</span>
+                  <span>{t.posY}</span>
                   <span className="tabular">{Math.round(project.captionStyle.y * 100)}%</span>
                 </div>
                 <input
@@ -1030,7 +1058,7 @@ export const Inspector: React.FC<InspectorProps> = ({
 
             <div className="field">
               <div className="field-row">
-                <span>底条不透明度</span>
+                <span>{t.bgOpacity}</span>
                 <span className="tabular">{Math.round(project.captionStyle.bgOpacity * 100)}%</span>
               </div>
               <input
@@ -1067,7 +1095,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                     }}
                   >
                     <div style={{ minWidth: 0 }}>
-                      <div className="tabular" style={{ fontSize: 10, color: "#67e8f9" }}>
+                      <div className="tabular" style={{ fontSize: 10, color: "#a1a1aa" }}>
                         {c.start.toFixed(1)}s – {c.end.toFixed(1)}s
                       </div>
                       <div
@@ -1101,7 +1129,7 @@ export const Inspector: React.FC<InspectorProps> = ({
         {/* TAB 3: MCP AGENT CONSOLE */}
         {tab === "mcp" && (
           <div data-agent-target="inspector-mcp">
-            <div className="section-title">本地 MCP 协同服务 (v0.5.0 · 多智能体)</div>
+            <div className="section-title">{t.mcpServiceTitle}</div>
             <div
               style={{
                 background: "var(--bg-surface)",
@@ -1112,16 +1140,16 @@ export const Inspector: React.FC<InspectorProps> = ({
               }}
             >
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6 }}>
-                <span className="pill ok">监听中 · Loopback Only</span>
+                <span className="pill ok">{t.mcpListening}</span>
                 <span className="tabular" style={{ fontSize: 11, color: "var(--text-secondary)" }}>
-                  44 个工具
+                  {t.mcpToolsCount(53)}
                 </span>
               </div>
-              <div className="tabular" style={{ fontSize: 11.5, color: "#fde68a", wordBreak: "break-all" }}>
+              <div className="tabular" style={{ fontSize: 11.5, color: "#e4e4e7", wordBreak: "break-all" }}>
                 {runtime.mcpEndpoint}
               </div>
               <p style={{ fontSize: 11, color: "var(--text-secondary)", marginTop: 6, lineHeight: 1.5 }}>
-                AI Agent 现已支持多智能体多鼠标实时协同可视化 (`agent_cursor`)、26 种真 xfade 转场、15 种运镜、20 种开源音效、{fonts.length} 款免费商用字体、平滑聚焦放大、一键配音、BGM 自动闪避与 NVENC 硬件导出。
+                {t.mcpDesc(fonts.length)}
               </p>
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, marginTop: 8 }}>
                 <button
@@ -1130,7 +1158,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                   onClick={copyMcpConfig}
                 >
                   {copied ? <Check size={12} color="#22c55e" /> : <Copy size={12} />}
-                  <span>{copied ? "已复制配置" : "复制 MCP 配置"}</span>
+                  <span>{copied ? t.copiedMcpCfg : t.copyMcpCfg}</span>
                 </button>
                 {onRunSwarmDemo && (
                   <button
@@ -1139,7 +1167,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                     onClick={onRunSwarmDemo}
                   >
                     <Sparkles size={12} />
-                    <span>多鼠标协同演示</span>
+                    <span>{t.swarmDemoBtn}</span>
                   </button>
                 )}
               </div>
@@ -1156,22 +1184,22 @@ export const Inspector: React.FC<InspectorProps> = ({
                     color: "var(--text-secondary)",
                   }}
                 >
-                  <span>多智能体实时光标 ({activeAgentCount} 活跃)</span>
+                  <span>{t.liveCursorsLabel(activeAgentCount)}</span>
                   <button
                     className={`look-chip ${agentCursorsEnabled ? "active" : ""}`}
                     style={{ padding: "2px 10px" }}
                     onClick={onToggleAgentCursors}
                   >
-                    {agentCursorsEnabled ? "已开启" : "已隐藏"}
+                    {agentCursorsEnabled ? t.enabled : t.hidden}
                   </button>
                 </div>
               )}
             </div>
 
-            <div className="section-title">实时 AI 剪辑日志 ({mcpLogs.length})</div>
+            <div className="section-title">{t.mcpLogsTitle(mcpLogs.length)}</div>
             {mcpLogs.length === 0 ? (
               <div style={{ fontSize: 11.5, color: "var(--text-muted)", padding: "8px 0" }}>
-                等待外部 AI Agent 连接或执行工具...
+                {t.mcpLogsEmpty}
               </div>
             ) : (
               <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
@@ -1206,9 +1234,9 @@ export const Inspector: React.FC<InspectorProps> = ({
         {/* TAB 1: CONTEXTUAL INSPECTOR */}
         {tab === "inspector" && selectedCaption && (
           <div>
-            <div className="section-title">编辑选中字幕</div>
+            <div className="section-title">{t.selectedCaptionTitle}</div>
             <div className="field">
-              <div className="field-row"><span>字幕文本</span></div>
+              <div className="field-row"><span>{t.captionTextLabel}</span></div>
               <input
                 type="text"
                 value={selectedCaption.text}
@@ -1224,7 +1252,7 @@ export const Inspector: React.FC<InspectorProps> = ({
             </div>
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
               <div className="field">
-                <div className="field-row"><span>开始 (秒)</span></div>
+                <div className="field-row"><span>{t.startTime}</span></div>
                 <input
                   type="number"
                   step={0.1}
@@ -1240,7 +1268,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                 />
               </div>
               <div className="field">
-                <div className="field-row"><span>结束 (秒)</span></div>
+                <div className="field-row"><span>{t.endTime}</span></div>
                 <input
                   type="number"
                   step={0.1}
@@ -1261,16 +1289,16 @@ export const Inspector: React.FC<InspectorProps> = ({
               style={{ width: "100%", justifyContent: "center", color: "#fca5a5" }}
               onClick={() => onDeleteCaption(selectedCaption.id)}
             >
-              <Trash2 size={13} /> 删除这条字幕
+              <Trash2 size={13} /> {t.deleteCaptionBtn}
             </button>
           </div>
         )}
 
         {tab === "inspector" && !selectedCaption && !selectedClip && (
           <div>
-            <div className="section-title">序列设置</div>
+            <div className="section-title">{t.seqSettings}</div>
             <div className="field">
-              <div className="field-row"><span>工程名称</span></div>
+              <div className="field-row"><span>{t.projectName}</span></div>
               <input
                 type="text"
                 value={project.name}
@@ -1282,18 +1310,18 @@ export const Inspector: React.FC<InspectorProps> = ({
 
             <div className="field">
               <div className="field-row">
-                <span>画幅预设</span>
+                <span>{t.aspectPreset}</span>
                 <span className="tabular">{project.width}×{project.height}</span>
               </div>
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
                 {[
-                  { label: "1080p 横屏", w: 1920, h: 1080 },
-                  { label: "4K 横屏", w: 3840, h: 2160 },
-                  { label: "1080p 竖屏 9:16", w: 1080, h: 1920 },
-                  { label: "1:1 方形", w: 1080, h: 1080 },
+                  { label: t.preset1080p, w: 1920, h: 1080 },
+                  { label: t.preset4k, w: 3840, h: 2160 },
+                  { label: t.preset916, w: 1080, h: 1920 },
+                  { label: t.preset11, w: 1080, h: 1080 },
                 ].map((p) => (
                   <button
-                    key={p.label}
+                    key={`${p.w}x${p.h}`}
                     className={`look-chip ${project.width === p.w && project.height === p.h ? "active" : ""}`}
                     onClick={() => onSetSequence(p.w, p.h, project.fps, project.name)}
                   >
@@ -1304,7 +1332,7 @@ export const Inspector: React.FC<InspectorProps> = ({
             </div>
 
             <div className="field">
-              <div className="field-row"><span>帧率 (FPS)</span></div>
+              <div className="field-row"><span>{t.fpsLabel}</span></div>
               <div style={{ display: "flex", gap: 6 }}>
                 {[24, 25, 30, 60].map((f) => (
                   <button
@@ -1331,7 +1359,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                 lineHeight: 1.6,
               }}
             >
-              点选时间线上的视频/图片可调<b>放大放小、平滑聚焦推拉、画中画遮罩与调色</b>；点选音轨片段可一键<b>去静音气口</b>或开启<b>BGM 自动闪避</b>。
+              {t.emptyInspectorTip}
             </div>
           </div>
         )}
@@ -1357,11 +1385,11 @@ export const Inspector: React.FC<InspectorProps> = ({
             </div>
 
             {/* FADE (Editroom-style top section) */}
-            <div className="section-title">FADE · 淡入淡出</div>
+            <div className="section-title">{t.fadeSection}</div>
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
               <div className="field">
                 <div className="field-row">
-                  <span>Fade In</span>
+                  <span>{t.fadeIn}</span>
                   <span className="tabular">{selectedClip.fadeIn.toFixed(2)}s</span>
                 </div>
                 <input
@@ -1377,7 +1405,7 @@ export const Inspector: React.FC<InspectorProps> = ({
               </div>
               <div className="field">
                 <div className="field-row">
-                  <span>Fade Out</span>
+                  <span>{t.fadeOut}</span>
                   <span className="tabular">{selectedClip.fadeOut.toFixed(2)}s</span>
                 </div>
                 <input
@@ -1397,19 +1425,20 @@ export const Inspector: React.FC<InspectorProps> = ({
             {(selectedClip.kind === "video" || selectedClip.kind === "image") && (
               <>
                 <div className="section-title" style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                  <span>GRADE · 电影调色</span>
+                  <span>{t.gradeSection}</span>
                   <button
                     className="pill"
                     style={{ cursor: "pointer" }}
                     onClick={() => onSetGrade(selectedClip.id, DEFAULT_GRADE)}
                   >
-                    重置
+                    {t.reset}
                   </button>
                 </div>
 
                 <div className="color-wheels-row" data-agent-target="inspector-wheels">
                   <ColorWheel
-                    label="Shadows"
+                    label={t.wheelShadows}
+                    tooltip={t.colorWheelTooltip(t.wheelShadows)}
                     nx={grade.temperature / 50}
                     ny={-grade.contrast / 50}
                     onChange={(nx, ny) =>
@@ -1425,7 +1454,8 @@ export const Inspector: React.FC<InspectorProps> = ({
                     }
                   />
                   <ColorWheel
-                    label="Midtones"
+                    label={t.wheelMidtones}
+                    tooltip={t.colorWheelTooltip(t.wheelMidtones)}
                     nx={grade.temperature / 50}
                     ny={grade.tint / 50}
                     onChange={(nx, ny) =>
@@ -1441,7 +1471,8 @@ export const Inspector: React.FC<InspectorProps> = ({
                     }
                   />
                   <ColorWheel
-                    label="Highlights"
+                    label={t.wheelHighlights}
+                    tooltip={t.colorWheelTooltip(t.wheelHighlights)}
                     nx={grade.saturation / 100}
                     ny={-grade.exposure / 2}
                     onChange={(nx, ny) =>
@@ -1459,11 +1490,11 @@ export const Inspector: React.FC<InspectorProps> = ({
                 </div>
 
                 {[
-                  { key: "exposure" as const, label: "Exposure", min: -2, max: 2, step: 0.05 },
-                  { key: "contrast" as const, label: "Contrast", min: -50, max: 50, step: 1 },
-                  { key: "saturation" as const, label: "Saturate", min: -100, max: 100, step: 1 },
-                  { key: "temperature" as const, label: "Temp", min: -50, max: 50, step: 1 },
-                  { key: "tint" as const, label: "Tint", min: -50, max: 50, step: 1 },
+                  { key: "exposure" as const, label: t.gradeExposure, min: -2, max: 2, step: 0.05 },
+                  { key: "contrast" as const, label: t.gradeContrast, min: -50, max: 50, step: 1 },
+                  { key: "saturation" as const, label: t.gradeSaturation, min: -100, max: 100, step: 1 },
+                  { key: "temperature" as const, label: t.gradeTemp, min: -50, max: 50, step: 1 },
+                  { key: "tint" as const, label: t.gradeTint, min: -50, max: 50, step: 1 },
                 ].map((s) => (
                   <div key={s.key} className="field" style={{ marginBottom: 6 }}>
                     <div className="field-row">
@@ -1495,13 +1526,13 @@ export const Inspector: React.FC<InspectorProps> = ({
                     className={`look-chip ${!grade.look ? "active" : ""}`}
                     onClick={() => onSetGrade(selectedClip.id, { ...grade, look: null, enabled: true })}
                   >
-                    原色
+                    {t.originalColor}
                   </button>
                   {looks.map((lk) => (
                     <button
                       key={lk.name}
                       className={`look-chip ${grade.look === lk.name ? "active" : ""}`}
-                      title={lk.description}
+                      title={trLookDesc(lk.name, lk.description)}
                       onClick={() =>
                         onSetGrade(selectedClip.id, { ...grade, look: lk.name, enabled: true })
                       }
@@ -1513,18 +1544,18 @@ export const Inspector: React.FC<InspectorProps> = ({
 
                 {/* Quick Motion & Transition */}
                 <div className="section-title" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <span>MOTION & TRANSITION</span>
+                  <span>{t.motionTrSection}</span>
                   <button
                     className="pill"
                     style={{ cursor: "pointer" }}
                     onClick={() => setTab("fx")}
                   >
-                    全部 ({motions.length + transitions.length})
+                    {t.viewAll(motions.length + transitions.length)}
                   </button>
                 </div>
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, marginBottom: 8 }}>
                   <div className="field" style={{ marginBottom: 0 }}>
-                    <div className="field-row"><span>运镜</span></div>
+                    <div className="field-row"><span>{t.motionLabel}</span></div>
                     <select
                       value={clipMotion?.preset ?? "none"}
                       onChange={(e) => {
@@ -1541,16 +1572,16 @@ export const Inspector: React.FC<InspectorProps> = ({
                         );
                       }}
                     >
-                      <option value="none">无运镜</option>
+                      <option value="none">{t.noMotion}</option>
                       {motions.map((m) => (
                         <option key={m.id} value={m.id}>
-                          {m.name}
+                          {trMotion(m.id, m.name)}
                         </option>
                       ))}
                     </select>
                   </div>
                   <div className="field" style={{ marginBottom: 0 }}>
-                    <div className="field-row"><span>入场转场</span></div>
+                    <div className="field-row"><span>{t.entryTransition}</span></div>
                     <select
                       value={selectedClip.transitionIn?.kind ?? "none"}
                       onChange={(e) => {
@@ -1566,10 +1597,10 @@ export const Inspector: React.FC<InspectorProps> = ({
                         );
                       }}
                     >
-                      <option value="none">无转场</option>
-                      {transitions.map((t) => (
-                        <option key={t.id} value={t.id}>
-                          {t.name}
+                      <option value="none">{t.noTransition}</option>
+                      {transitions.map((tr) => (
+                        <option key={tr.id} value={tr.id}>
+                          {trTransition(tr.id, tr.name)}
                         </option>
                       ))}
                     </select>
@@ -1579,7 +1610,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                 {/* VISUAL TRANSFORM + ZOOM MOVES + MASK */}
                 <div className="section-title" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                   <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-                    <ZoomIn size={11} /> TRANSFORM · 缩放与画中画
+                    <ZoomIn size={11} /> {t.transformSection}
                   </span>
                   <button
                     className="pill"
@@ -1589,7 +1620,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                       onSetMask(selectedClip.id, null);
                     }}
                   >
-                    复位
+                    {t.reset}
                   </button>
                 </div>
 
@@ -1602,7 +1633,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                       onSetMask(selectedClip.id, null);
                     }}
                   >
-                    满屏
+                    {t.pipFull}
                   </button>
                   <button
                     className="look-chip"
@@ -1611,7 +1642,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                       onSetMask(selectedClip.id, { ...DEFAULT_MASK, enabled: true, shape: "rounded", cornerRadius: 30, borderWidth: 4, shadow: true });
                     }}
                   >
-                    右下画中画
+                    {t.pipCorner}
                   </button>
                   <button
                     className="look-chip"
@@ -1620,13 +1651,13 @@ export const Inspector: React.FC<InspectorProps> = ({
                       onSetMask(selectedClip.id, { ...DEFAULT_MASK, enabled: true, shape: "circle", borderWidth: 6, shadow: true });
                     }}
                   >
-                    圆形头像
+                    {t.pipCircle}
                   </button>
                 </div>
 
                 <div className="field">
                   <div className="field-row">
-                    <span>缩放 Scale</span>
+                    <span>{t.scale}</span>
                     <span className="tabular">{Math.round(tf.scale * 100)}%</span>
                   </div>
                   <input
@@ -1643,7 +1674,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
                   <div className="field">
                     <div className="field-row">
-                      <span>水平 X</span>
+                      <span>{t.offsetX}</span>
                       <span className="tabular">{Math.round(tf.x * 100)}%</span>
                     </div>
                     <input
@@ -1659,7 +1690,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                   </div>
                   <div className="field">
                     <div className="field-row">
-                      <span>垂直 Y</span>
+                      <span>{t.offsetY}</span>
                       <span className="tabular">{Math.round(tf.y * 100)}%</span>
                     </div>
                     <input
@@ -1686,12 +1717,12 @@ export const Inspector: React.FC<InspectorProps> = ({
                   }}
                 >
                   <div style={{ fontSize: 11, fontWeight: 600, color: "#e4e4e7", marginBottom: 6 }}>
-                    平滑推拉放大关键帧 (Zoom Move)
+                    {t.zoomMoveTitle}
                   </div>
                   <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, marginBottom: 6 }}>
                     <div>
                       <div className="field-row">
-                        <span>倍率</span>
+                        <span>{t.zoomRatio}</span>
                         <span className="tabular">{zoomScale.toFixed(1)}x</span>
                       </div>
                       <input
@@ -1705,7 +1736,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                     </div>
                     <div>
                       <div className="field-row">
-                        <span>持续</span>
+                        <span>{t.zoomDur}</span>
                         <span className="tabular">{zoomDur.toFixed(1)}s</span>
                       </div>
                       <input
@@ -1720,7 +1751,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                   </div>
                   <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6, marginBottom: 6 }}>
                     <span className="tabular" style={{ fontSize: 10.5, color: "var(--text-secondary)" }}>
-                      焦点 ({Math.round(zoomFocus.x * 100)}%, {Math.round(zoomFocus.y * 100)}%)
+                      {t.focusPoint(Math.round(zoomFocus.x * 100), Math.round(zoomFocus.y * 100))}
                     </span>
                     <button
                       className={`btn ${pickingFocus ? "btn-primary" : ""}`}
@@ -1728,7 +1759,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                       onClick={() => onSetPickingFocus(!pickingFocus)}
                     >
                       <Crosshair size={11} />
-                      <span>{pickingFocus ? "正在取点..." : "点击画面取焦"}</span>
+                      <span>{pickingFocus ? t.pickingFocusBtn : t.pickFocusBtn}</span>
                     </button>
                   </div>
                   <button
@@ -1751,7 +1782,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                       onSetPickingFocus(false);
                     }}
                   >
-                    + 在播放头添加平滑放大
+                    {t.addZoomAtPlayhead}
                   </button>
 
                   {tf.zoomMoves.length > 0 && (
@@ -1786,14 +1817,14 @@ export const Inspector: React.FC<InspectorProps> = ({
                 </div>
 
                 {/* Mask Shape */}
-                <div className="section-title">MASK · 遮罩形状</div>
+                <div className="section-title">{t.maskSection}</div>
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 4, marginBottom: 8 }}>
                   {(
                     [
-                      { k: "off", l: "无" },
-                      { k: "rect", l: "矩形" },
-                      { k: "rounded", l: "圆角" },
-                      { k: "circle", l: "圆形" },
+                      { k: "off", l: t.maskOff },
+                      { k: "rect", l: t.maskRect },
+                      { k: "rounded", l: t.maskRounded },
+                      { k: "circle", l: t.maskCircle },
                     ] as const
                   ).map((opt) => {
                     const active = opt.k === "off" ? !mask.enabled : mask.enabled && mask.shape === opt.k;
@@ -1822,7 +1853,7 @@ export const Inspector: React.FC<InspectorProps> = ({
             {/* Speed */}
             {(selectedClip.kind === "video" || selectedClip.kind === "audio") && (
               <>
-                <div className="section-title">SPEED · 变速</div>
+                <div className="section-title">{t.speedSection}</div>
                 <div style={{ display: "flex", gap: 4, marginBottom: 8 }}>
                   {[0.5, 1, 1.5, 2, 4].map((sp) => (
                     <button
@@ -1841,10 +1872,10 @@ export const Inspector: React.FC<InspectorProps> = ({
             {/* Audio Controls + Silence Removal + Auto-Ducking */}
             {selectedClip.kind === "audio" && (
               <>
-                <div className="section-title">AUDIO · 音量与混音</div>
+                <div className="section-title">{t.audioSection}</div>
                 <div className="field">
                   <div className="field-row">
-                    <span>音量增益</span>
+                    <span>{t.clipGain}</span>
                     <span className="tabular">{selectedClip.gainDb.toFixed(1)} dB</span>
                   </div>
                   <input
@@ -1865,7 +1896,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                   onClick={() => onCutSilences(selectedClip.id)}
                 >
                   <Scissors size={13} />
-                  <span>一键检测并剪除静音气口</span>
+                  <span>{t.cutSilencesBtn}</span>
                 </button>
 
                 {selectedTrack && (
@@ -1879,7 +1910,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                     }}
                   >
                     <div style={{ fontSize: 11, fontWeight: 600, marginBottom: 6 }}>
-                      BGM 自动闪避 ({selectedTrack.name})
+                      {t.bgmDuckingTitle} ({selectedTrack.name})
                     </div>
                     <div className="field" style={{ marginBottom: 6 }}>
                       <select
@@ -1892,12 +1923,12 @@ export const Inspector: React.FC<InspectorProps> = ({
                           )
                         }
                       >
-                        <option value="">关闭闪避</option>
+                        <option value="">{t.duckOff}</option>
                         {audioTracks
-                          .filter((t) => t.id !== selectedTrack.id)
-                          .map((t) => (
-                            <option key={t.id} value={t.id}>
-                              当 {t.name} 说话时自动压低本轨
+                          .filter((tr) => tr.id !== selectedTrack.id)
+                          .map((tr) => (
+                            <option key={tr.id} value={tr.id}>
+                              {t.duckWhenSpeaks(tr.name)}
                             </option>
                           ))}
                       </select>
@@ -1905,7 +1936,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                     {selectedTrack.duckUnder && (
                       <div className="field" style={{ marginBottom: 0 }}>
                         <div className="field-row">
-                          <span>压低幅度</span>
+                          <span>{t.duckAmount}</span>
                           <span className="tabular">{selectedTrack.duckDb.toFixed(0)} dB</span>
                         </div>
                         <input
@@ -1932,7 +1963,7 @@ export const Inspector: React.FC<InspectorProps> = ({
             {/* Text Title Style + Animations */}
             {selectedClip.kind === "text" && (
               <>
-                <div className="section-title">文字内容与动效</div>
+                <div className="section-title">{t.titleStyleSection}</div>
                 <div className="field">
                   <input
                     type="text"
@@ -1944,12 +1975,12 @@ export const Inspector: React.FC<InspectorProps> = ({
                 </div>
                 <div className="field">
                   <div className="field-row">
-                    <span>标题字体 ({fonts.length})</span>
+                    <span>{t.titleFont(fonts.length)}</span>
                     <span style={{ display: "inline-flex", gap: 4 }}>
                       <button
                         className="btn-icon"
                         style={{ width: 20, height: 20 }}
-                        title="打开开源字体目录 (支持拖入自定义 .ttf/.otf)"
+                        title={t.openFontsDir}
                         onClick={onOpenFontsFolder}
                       >
                         <FolderOpen size={11} />
@@ -1957,7 +1988,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                       <button
                         className="btn-icon"
                         style={{ width: 20, height: 20 }}
-                        title="刷新字体"
+                        title={t.refreshFonts}
                         onClick={onRefreshFonts}
                       >
                         <RefreshCw size={11} />
@@ -1973,21 +2004,21 @@ export const Inspector: React.FC<InspectorProps> = ({
                       })
                     }
                   >
-                    <option value="">默认 (微软雅黑 Bold)</option>
+                    <option value="">{t.defaultFont}</option>
                     {customFonts.length > 0 && (
-                      <optgroup label="✨ SIL OFL 免费商用开源字体">
+                      <optgroup label={t.oflFontsGroup}>
                         {customFonts.map((f) => (
                           <option key={f.id} value={f.id}>
-                            {f.name} · [{f.category}]
+                            {f.name} · [{trCategory(f.category)}]
                           </option>
                         ))}
                       </optgroup>
                     )}
                     {systemFonts.length > 0 && (
-                      <optgroup label="💻 系统内置中英文字体">
+                      <optgroup label={t.sysFontsGroup}>
                         {systemFonts.map((f) => (
                           <option key={f.id} value={f.id}>
-                            {f.name} · [{f.category}]
+                            {f.name} · [{trCategory(f.category)}]
                           </option>
                         ))}
                       </optgroup>
@@ -1995,9 +2026,9 @@ export const Inspector: React.FC<InspectorProps> = ({
                   </select>
                 </div>
                 <div className="field">
-                  <div className="field-row"><span>入场动效 (Animation)</span></div>
+                  <div className="field-row"><span>{t.animLabel}</span></div>
                   <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 4 }}>
-                    {ANIM_OPTIONS.map((o) => (
+                    {animOptions.map((o) => (
                       <button
                         key={o.v}
                         className={`look-chip ${textStyle.animation === o.v ? "active" : ""}`}
@@ -2012,7 +2043,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                 </div>
                 <div className="field">
                   <div className="field-row">
-                    <span>字号</span>
+                    <span>{t.fontSize}</span>
                     <span className="tabular">{Math.round(textStyle.fontSize)}px</span>
                   </div>
                   <input
@@ -2030,7 +2061,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                 </div>
                 <div className="field">
                   <div className="field-row">
-                    <span>垂直位置 Y</span>
+                    <span>{t.posY}</span>
                     <span className="tabular">{Math.round(textStyle.y * 100)}%</span>
                   </div>
                   <input
@@ -2053,7 +2084,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                         onSetTitleStyle(selectedClip.id, { ...textStyle, bgBox: e.target.checked })
                       }
                     />
-                    文字背景底条
+                    {t.bgBoxLabel}
                   </label>
                   <input
                     type="color"

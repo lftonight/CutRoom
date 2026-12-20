@@ -2,11 +2,13 @@
 
 [English](README.md) | **简体中文**
 
-> **公开免费下载 · MIT 开源协议 · Windows 轻量原生视频编辑器（单文件仅 ~4.5 MB）**
+> **公开免费下载 · MIT 开源协议 · Windows 轻量原生视频编辑器（单文件仅 ~4.8 MB）**
 >
-> **CutRoom 是一个完全公开、开源免费的本地 Windows 视频剪辑软件，任何人都可以直接前往本仓库 [Releases](../../releases) 页面免费下载绿色单文件版（免安装、无需登录账号、无水印、无会员付费墙、纯本地运行），也欢迎自由 Fork、研究或二次开发。**
+> **CutRoom 是一个完全公开、开源免费的本地 Windows 视频剪辑软件，任何人都可以直接前往本仓库 [Releases](../../releases) 页面免费下载绿色单文件版（免安装、无需登录账号、无水印、无会员付费墙、纯本地运行），专为人工剪辑与多 AI Agent 批量并发剪片工作室打造。完整版本历史请参阅 [`CHANGELOG.md`](CHANGELOG.md)。**
 
-![CutRoom Obsidian Darkroom UI](docs/assets/cutroom-ui-preview.png)
+![CutRoom v0.7.0 Studio — 多会话暗房界面与多智能体光标](docs/assets/cutroom-ui-preview.png)
+
+![CutRoom v0.7.0 Studio Wall — 多智能体并发监控墙](docs/assets/cutroom-studio-wall.png)
 
 ---
 
@@ -20,20 +22,25 @@
 
 | 模块 | 原版 Editroom (macOS) | 复刻版 CutRoom (Windows) |
 |---|---|---|
-| 桌面壳与体积 | Swift / AppKit (~7.5 MB) | **Tauri v2 + Rust + WebView2 (~4.5 MB 单文件)** |
-| 前端界面美学 | Darkroom Monochrome + 三色轮 + 胶片时间线 | **Obsidian Darkroom UI（纯黑影院画布 + 三色轮交互调色盘 + 缩略图胶片时间线）** |
+| 桌面壳与体积 | Swift / AppKit (~7.5 MB) | **Tauri v2 + Rust + WebView2 (~4.84 MB 单文件 + 仅 ~12 MB 内存的 `--headless` 无头模式)** |
+| 前端界面美学 | Darkroom Monochrome + 三色轮 + 胶片时间线 | **Obsidian Darkroom UI（多会话标签栏 + 并发监控墙 + 顶栏 `EN \| 中文` 瞬时切换 + 三色轮调色盘 + 胶片时间线）** |
 | 实时预览解码 | AVFoundation / Metal | 本地 HTTP 206 Range 流 + 硬件解码 + 60fps 实时滤镜/运镜/转场叠层 |
-| 渲染与导出 | VideoToolbox | **FFmpeg + NVIDIA NVENC (`h264_nvenc` / `hevc_nvenc`) / Intel QSV / `libx264`** |
-| 转场与运镜 | Metal Shader | **26 款真 FFmpeg `xfade` 零漂移转场 + 15 款运镜预设 + 平滑推拉放大 (`Zoom Move`)** |
-| 配音、音效与混音 | CoreAudio / AVAudioEngine | **Windows 11 离线 TTS + OpenAI 兼容 TTS + 20 款纯 Rust DSP CC0 音效 + `sidechaincompress` 侧链闪避** |
-| 字幕与字体 | CoreText | **专属 `CC` 字幕轨 + `.srt` 导入 + `libass` 烧录 + 8 款 SIL OFL 免费商用开源字体 & 13 款系统字体** |
-| AI Agent 协同 | 本地 HTTP MCP | **本地 Axum MCP (`http://127.0.0.1:47920/mcp`，内置 44 个工具 + Stdio 桥接 + 多智能体多鼠标实时协同光标)** |
+| 渲染与导出 | VideoToolbox | **FFmpeg `-filter_complex_script` + NVENC / QSV / 自动软编降级 · MP4 / MOV (ProRes 422) / WebM (VP9) / MKV / GIF · 720p–4K & 8 种画幅 + NVENC 并发限流** |
+| 转场与运镜 | Metal Shader | **26 款真 FFmpeg `xfade` 零漂移转场 + 15 款 RGBA Lanczos 丝滑运镜 + 平滑推拉放大 (`Zoom Move`)** |
+| 配音、音效与混音 | CoreAudio / AVAudioEngine | **Windows 11 多语种离线 TTS (`zh-CN`/`en-US`/`ja-JP`) + OpenAI 兼容 TTS + 20 款 CC0 DSP 音效 + 自动闪避** |
+| 字幕与字体 | CoreText | **专属 `CC` 字幕轨 + `.srt` 导入与导出 + `libass` 烧录 + 8 款 SIL OFL 商用开源字体 & 13 款系统字体** |
+| AI Agent 协同 | 本地 HTTP MCP | **本地 Axum MCP (`http://127.0.0.1:47920/mcp`，内置 53 工具 + 原生多开并发隔离 + 自动拉起 Stdio 桥接 + 多鼠标光标 + 分会话自动备份)** |
 
 ---
 
-## 2. 界面美学、前端改造与多智能体多鼠标协同（Obsidian Darkroom UI + v0.5.0）
+## 2. Agent 优先多开并发工作室、无头自动拉起与全格式导出（`v0.7.0 Studio`）
 
-虽然 CutRoom 支持通过 44 个 MCP 工具交给 AI Agent 全自动剪辑，但面向人类创作者审片、精修与**实时围观 AI 多智能体协同剪辑**，我们在 `v0.4.0`–`v0.5.0` 对整个前端页面进行了**对齐原版 Editroom 暗黑暗房审美**与**多鼠标并发协同可视化**的深度升级（详见 [`docs/FRONTEND_UI.zh-CN.md`](docs/FRONTEND_UI.zh-CN.md)）：
+面向 **AI 工作室批量粗剪与多 Agent 并发协作**（如 Antigravity 与 WorkBuddy 同时各自剪辑不同视频），**`v0.7.0`** 将 CutRoom 升级为完整的多会话并发引擎（详见 [`docs/FRONTEND_UI.zh-CN.md`](docs/FRONTEND_UI.zh-CN.md)）：
+
+- **Agent 零人工主动拉起 & 纯无头模式（`--headless` / `--background` / `--port-file`）**：彻底告别手动双击与挂前台——Agent 可直接运行 `cutroom.exe --headless --port 0 --port-file worker.json` 启动纯 Rust 无窗口引擎（仅占 **~12 MB 内存**），或 `--background` 静默后台不抢焦点；新版 `scripts/mcp-bridge.mjs` 会在首次收到 MCP 请求时**自动拉起 `cutroom.exe`**。
+- **原生多开并发隔离 + 类 Egolite 并发监控墙（Studio Wall）**：多个 Agent 通过 `POST /mcp?session=<id>`、`X-CutRoom-Session` 或 `create_session` 各自独占完全隔离的工程、素材库、时间线、撤销栈、独立自动备份与并行导出管线，互不干扰；内置 NVENC 并发限流器（`--max-nvenc`，默认 3 路并行，超出自动排队且随时可取消）。顶部标签栏支持 `+` 一键多开与切换，右上角一键切换 **「并发总览 / Studio Wall」** 全景监控所有并发 Agent 进度。
+- **全格式与多画幅导出**：支持 `16:9 / 9:16 / 3:4 / 4:3 / 4:5 / 1:1 / 21:9` 及自定义分辨率、`720p / 1080p / 2K / 4K`，输出 **MP4 (H.264/HEVC NVENC & CPU)**、**MOV (ProRes 422 10-bit)**、**WebM (VP9 + Opus)**、**MKV** 与 **GIF**，提供 `high` / `web` / 极速粗剪 `draft` 三档。
+- **顶栏一键中英双语切换（`EN | 中文` · 快捷键 `Alt+L`）**：首次启动自动匹配系统语言并记忆，点击瞬时切换整个工具栏、监控墙、属性面板、26 转场、15 运镜、20 音效、导出弹窗与多智能体实时光标标签。
 
 - **多智能体多鼠标同步工作模式（`v0.5.0` Live Swarm Cursors）**：类 Figma 多人协作体验——每当 AI Agent 通过 MCP 并发或依次操作 CutRoom 时，多达 5 个不同配色的专职 AI 光标（`Scout · 素材库`、`Director · 剪辑`、`Color · 调色运镜`、`Audio · 配音音效`、`Caption · 字幕排版`、`Render · NVENC`）会**同步滑翔到对应的素材卡片、精确时间轴时间戳、预览画布焦点、三色轮调色盘与导出按钮**，并伴随点击涟漪、区域高光框、运动虚线轨迹与实时动作胶囊；全程 `pointer-events: none` 不抢占你的物理鼠标。点击顶栏 **`Multi-Cursor`** 或右侧 `MCP` 面板中的 **「多鼠标协同演示」** 即可零门槛一键体验 5 个 AI 光标同时协作。
 - **纯黑暗房单色体系（Obsidian Monochrome）**：采用 `#050506` 影院画布与 `#101013` 哑光面板 + 超细发丝分割线，去除杂乱高饱和色块，仅在核心操作（白色圆形播放键、右上角白色 `Export` 胶囊、`✦ Magic MCP` 开关）上保留高对比视觉锚点，让目光 100% 聚焦画面本身。
@@ -56,9 +63,9 @@
 |---|---|---|
 | [`scripts/build.ps1`](scripts/build.ps1) | **一键复刻编译脚本**：构建前端（`tsc` + Vite）并编译带 `--features custom-protocol` 的单文件原生 Release 可执行程序（自动兼容标准 Visual Studio Build Tools 与便携 `xwin` MSVC 环境） | `powershell -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Mode release` |
 | [`scripts/download-ofl-fonts.ps1`](scripts/download-ofl-fonts.ps1) | **开源商用字体一键安装脚本**：下载 8 款 SIL OFL 1.1 免费商用中英文字体（得意黑、霞鹜文楷、站酷三件套、马善政毛笔楷书、钟齐志莽行书、JetBrains Mono）至 `%LOCALAPPDATA%\CutRoom\fonts` | `powershell -ExecutionPolicy Bypass -File .\scripts\download-ofl-fonts.ps1` |
-| [`scripts/mcp-bridge.mjs`](scripts/mcp-bridge.mjs) | **MCP Stdio 桥接脚本**：将本地 HTTP MCP (`127.0.0.1:47920/mcp`) 桥接为 Stdio 协议，供 Claude Desktop、Codex CLI 等仅支持 stdio 的 AI 客户端接入 | `node .\scripts\mcp-bridge.mjs` |
-| [`scripts/verify_e2e.ps1`](scripts/verify_e2e.ps1) | **全链路端到端验证脚本**：自动拉起 `cutroom.exe`，通过 MCP 验证 42 个工具、双镜头真 `xfade` 转场、运镜、画中画、开源音效、离线配音、BGM 自动闪避与 1080p NVENC 导出 | `powershell -ExecutionPolicy Bypass -File .\scripts\verify_e2e.ps1` |
-| [`Launch-CutRoom.bat`](Launch-CutRoom.bat) | **Windows 一键启动器**：双击直接启动编译好的 `cutroom.exe` | 双击运行 |
+| [`scripts/mcp-bridge.mjs`](scripts/mcp-bridge.mjs) | **自动拉起 + 多会话 MCP Stdio 桥接脚本**：首次收到请求时自动拉起 `cutroom.exe`（支持 `--background` / `--headless`），并支持 `--session <id>` / `--agent <name>` 独立隔离通道 | `node .\scripts\mcp-bridge.mjs --headless --session workbuddy` |
+| [`scripts/verify_e2e.ps1`](scripts/verify_e2e.ps1) | **全链路端到端验证脚本**：自动拉起 `cutroom.exe`，通过 MCP 验证多工具、双镜头真 `xfade` 转场、运镜、画中画、开源音效、离线配音、BGM 自动闪避与 1080p NVENC 导出 | `powershell -ExecutionPolicy Bypass -File .\scripts\verify_e2e.ps1` |
+| [`Launch-CutRoom.bat`](Launch-CutRoom.bat) | **Windows 一键启动器**：双击直接启动 `cutroom.exe`（同时兼容绿色压缩包目录与源码编译目录，并透传 CLI 参数） | 双击运行或 `Launch-CutRoom.bat --headless` |
 
 ---
 
@@ -69,7 +76,7 @@
 - **20 款 CC0 开源无版权工作室音效库**：纯 Rust DSP 实时合成 48 kHz 立体声 WAV（零版权隐患、不膨胀主程序体积），支持右侧面板 **实时试听 + 一键铺轨**。
 - **21 款开源商用 + 系统字体**：8 款 SIL OFL 1.1 免费商用中英文字体 + 13 款系统字体，`@font-face` 所见即所得预览 + `drawtext`/`libass` 高清导出，支持将任意 `.ttf`/`.otf` 拖入 `%LOCALAPPDATA%\CutRoom\fonts` 刷新生效。
 - **一键离线配音 + CC 字幕轨 + BGM 自动闪避 + 去静音气口**：内置 Windows 11 离线中英文音色并支持外接任意 OpenAI 兼容 TTS（CosyVoice / Kokoro / FishSpeech）；支持 `.srt` 导入、烧录动效 ASS 字幕与广播级侧链压限自动闪避。
-- **内置 44 个 AI Agent MCP 工具 + 多鼠标协同可视化**：支持 AI 全自动看帧、剪辑、套运镜与转场、铺音效、配音加字幕、调色、多智能体光标可视化 (`agent_cursor`) 与硬件导出，每一步均支持 `Ctrl+Z` 撤销。
+- **内置 53 个 AI Agent MCP 工具 + 多会话并发隔离**：支持多个 AI Agent 并行新建/管理隔离工作区（`create_session` / `list_sessions` / `close_session`）、并发批量多格式导出与无头自动拉起。
 
 ---
 
@@ -77,7 +84,7 @@
 
 ### 方式一：直接下载绿色版开箱即用（推荐普通用户）
 
-1. **下载 CutRoom**：前往本仓库右侧 **[Releases](../../releases)** 页面，下载最新版 `CutRoom-v0.5.0-windows-x64.zip`（或单文件 `cutroom.exe`）并解压到任意目录。
+1. **下载 CutRoom**：前往本仓库右侧 **[Releases](../../releases)** 页面，下载最新版 `CutRoom-v0.7.0-windows-x64.zip`（或独立单文件 `cutroom.exe`，仅 ~4.84 MB）并解压到任意目录。
 2. **准备 FFmpeg**（用于媒体索引、波形生成与硬件导出）：
    - 在终端执行 `winget install Gyan.FFmpeg` 并重开终端（或将 `ffmpeg.exe` 与 `ffprobe.exe` 放在 `cutroom.exe` 同目录 / 写入系统 `PATH` / 设置环境变量 `CUTROOM_FFMPEG`）。
 3. **（可选）一键安装 8 款免费商用中英文字体**：
@@ -85,49 +92,64 @@
    powershell -ExecutionPolicy Bypass -File .\download-ofl-fonts.ps1
    ```
    *(若 GitHub 访问较慢，可附加 `-Proxy http://127.0.0.1:7890`)*
-4. **启动剪辑**：双击 `cutroom.exe`（仅 ~4.5 MB）即可进入完整剪辑界面；直接从 Windows 文件夹把视频拖入窗口导入，再按住素材卡片拖到下方轨道即可开始剪辑。
+4. **启动剪辑**：双击 `cutroom.exe`（仅 ~4.84 MB）即可进入完整剪辑界面；直接从 Windows 文件夹把视频拖入窗口导入，再按住素材卡片拖到下方轨道即可开始剪辑。
 
 ### 桌面端常用快捷键
 
 | 快捷键 | 功能 |
 |---|---|
-| `Space` | 播放 / 暂停 |
+| `Space` / `J` `K` `L` | 播放 / 暂停 / 穿梭控制 |
+| `←` / `→` / `Home` / `End` | 逐帧微调（按住 `Shift` 跳 1 秒）/ 跳到开头或结尾 |
 | `S` | 在播放头分割片段（音画同步分割） |
+| `Ctrl + D` | 复制选中片段并紧随其后放置 |
 | `Delete` / `Shift + Delete` | 删除 / 波纹删除（自动前移补齐空隙） |
 | `Ctrl + Z` / `Ctrl + Y` | 撤销 / 重做（覆盖所有人工与 AI 操作） |
 | `I` / `O` / `M` | 标记导出入点 / 出点 / 添加时间标记 |
-| `Ctrl + 滚轮` | 缩放时间线 |
+| `Alt + L` | 瞬时切换 **English / 简体中文** 界面 |
+| `Ctrl + 滚轮` | 缩放时间线（或点工具栏「适配全片」） |
 
 > 更多操作细节请参阅 [`USAGE.zh-CN.md`](USAGE.zh-CN.md) 与前端界面说明 [`docs/FRONTEND_UI.zh-CN.md`](docs/FRONTEND_UI.zh-CN.md)。
 
 ---
 
-### 方式二：接入 AI Agent 自动剪辑（MCP 44 工具 + 多鼠标协同）
+### 方式二：接入 AI Agent 批量并发自动剪辑（53 工具 + 自动拉起 + 多开隔离）
 
-启动 CutRoom 后，本地服务自动监听 `http://127.0.0.1:47920/mcp`（仅限本机回环）。点击右上角 **`✦ Magic MCP`** 可随时查看连接配置与实时 AI 剪辑日志。
+Agent 无需人工双击或把软件挂在前台，既可以**纯无头模式**在后台批量跑剪辑，也可以共用同一个**并发监控墙（Studio Wall）**并行剪辑不同视频：
 
-- **Streamable HTTP 客户端（Claude Code / Antigravity / Cursor / WorkBuddy 等）**：
+- **无头 / 后台主动拉起（适合批处理脚本与自主 Agent）**：
+  ```powershell
+  # 纯 Rust 无窗口批处理服务（仅占 ~12 MB 内存），自动分配空闲端口并写入发现文件
+  .\cutroom.exe --headless --port 0 --port-file worker.json --max-nvenc 3
+
+  # 或静默最小化启动桌面监控墙（绝不抢占当前窗口焦点）
+  .\cutroom.exe --background --port 47920
+  ```
+- **Streamable HTTP 多开隔离（Antigravity / WorkBuddy / Claude Code / Cursor）**：
+  不同 Agent 只需各自指定不同的 `?session=<id>` 参数，即可在同一台机器上同时剪辑、导出完全隔离的视频项目：
   ```json
   {
     "mcpServers": {
       "cutroom": {
-        "url": "http://127.0.0.1:47920/mcp"
+        "url": "http://127.0.0.1:47920/mcp?session=antigravity"
       }
     }
   }
   ```
-- **Stdio 客户端（Claude Desktop / Codex CLI 等）**：
+- **自动拉起 Stdio 桥接（Claude Desktop / Codex CLI / WorkBuddy — 零前置启动）**：
   ```json
   {
     "mcpServers": {
       "cutroom": {
         "command": "node",
-        "args": ["<你的CutRoom目录>\\scripts\\mcp-bridge.mjs"]
+        "args": ["<你的CutRoom目录>\\scripts\\mcp-bridge.mjs", "--session", "workbuddy", "--agent", "WorkBuddy"]
       }
     }
   }
   ```
-- **无 MCP 插件时也可直接通过 HTTP JSON-RPC 调用**：完整的 42 工具参数手册、PowerShell / Python 调用脚本与端到端剪片 SOP 请查阅 **[`docs/AGENT_GUIDE.zh-CN.md`](docs/AGENT_GUIDE.zh-CN.md)**。
+  *（附加 `"--headless"` 即可零窗口纯后台运行；在绿色解压包中桥接脚本位于 `<你的CutRoom目录>\mcp-bridge.mjs`。）*
+- **无 MCP 插件时也可直接通过 HTTP JSON-RPC 调用**：完整的 **53 工具**参数手册、多会话并发架构、多画幅/4K 导出指南与 PowerShell / Python 调用脚本请查阅 **[`docs/AGENT_GUIDE.zh-CN.md`](docs/AGENT_GUIDE.zh-CN.md)**。
+
+> 完整更新日志请参阅 **[`CHANGELOG.md`](CHANGELOG.md)**
 
 ---
 

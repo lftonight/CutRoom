@@ -820,7 +820,13 @@ pub struct ExportRequest {
     #[serde(default = "default_shape")]
     pub shape: String,
     #[serde(default)]
+    pub width: Option<u32>,
+    #[serde(default)]
     pub height: Option<u32>,
+    #[serde(default)]
+    pub fps: Option<f64>,
+    #[serde(default)]
+    pub format: Option<String>,
     #[serde(default = "default_codec")]
     pub codec: String,
     #[serde(default = "default_quality")]
@@ -2234,9 +2240,165 @@ impl EditorStore {
         self.project.out_point = out_point.map(|v| v.max(0.0));
     }
 
+    pub fn remove_asset(&mut self, asset_id: &str) -> Result<usize, String> {
+        if !self.project.assets.iter().any(|a| a.id == asset_id) {
+            return Err(format!("Media asset not found: {asset_id}"));
+        }
+        self.push_undo();
+        self.project.assets.retain(|a| a.id != asset_id);
+        let before = self.project.clips.len();
+        self.project
+            .clips
+            .retain(|c| c.asset_id.as_deref() != Some(asset_id));
+        Ok(before.saturating_sub(self.project.clips.len()))
+    }
+
+    pub fn duplicate_clip(&mut self, clip_id: &str) -> Result<Vec<Clip>, String> {
+        let target = self
+            .project
+            .clips
+            .iter()
+            .find(|c| c.id == clip_id)
+            .cloned()
+            .ok_or_else(|| format!("Clip not found: {clip_id}"))?;
+        let new_start = target.end();
+        let new_link = target.link_id.as_ref().map(|_| Uuid::new_v4().to_string());
+        let linked = target.link_id.as_ref().and_then(|lid| {
+            self.project
+                .clips
+                .iter()
+                .find(|c| c.id != target.id && c.link_id.as_deref() == Some(lid.as_str()))
+                .cloned()
+        });
+
+        self.push_undo();
+        let mut dup_main = target.clone();
+        dup_main.id = Uuid::new_v4().to_string();
+        dup_main.start = new_start;
+        dup_main.link_id = new_link.clone();
+        let ignore = HashSet::new();
+        self.clear_overlap(&dup_main.track_id, dup_main.start, dup_main.end(), &ignore);
+        self.project.clips.push(dup_main.clone());
+        let mut created = vec![dup_main];
+
+        if let Some(mut dup_linked) = linked {
+            dup_linked.id = Uuid::new_v4().to_string();
+            dup_linked.start = new_start;
+            dup_linked.link_id = new_link;
+            self.clear_overlap(
+                &dup_linked.track_id,
+                dup_linked.start,
+                dup_linked.end(),
+                &ignore,
+            );
+            self.project.clips.push(dup_linked.clone());
+            created.push(dup_linked);
+        }
+        self.sort_clips();
+        Ok(created)
+    }
+
     fn sort_clips(&mut self) {
         self.project
             .clips
             .sort_by(|a, b| a.start.total_cmp(&b.start).then_with(|| a.id.cmp(&b.id)));
     }
+}
+
+fn format_srt_timestamp(sec: f64) -> String {
+    let total_ms = (sec.max(0.0) * 1000.0).round() as u64;
+    let ms = total_ms % 1000;
+    let total_s = total_ms / 1000;
+    let s = total_s % 60;
+    let m = (total_s / 60) % 60;
+    let h = total_s / 3600;
+    format!("{h:02}:{m:02}:{s:02},{ms:03}")
+}
+
+pub fn format_srt(captions: &[CaptionItem]) -> String {
+    let mut sorted: Vec<&CaptionItem> = captions.iter().collect();
+    sorted.sort_by(|a, b| a.start.total_cmp(&b.start));
+    let mut out = String::new();
+    for (idx, c) in sorted.into_iter().enumerate() {
+        let t = c.text.trim();
+        if t.is_empty() {
+            continue;
+        }
+        out.push_str(&format!(
+            "{}\n{} --> {}\n{}\n\n",
+            idx + 1,
+            format_srt_timestamp(c.start),
+            format_srt_timestamp(c.end.max(c.start + 0.1)),
+            t
+        ));
+    }
+    out
+}
+
+pub fn session_autosave_path(session_id: &str) -> std::path::PathBuf {
+    if session_id.is_empty() || session_id == "default" {
+        return autosave_path();
+    }
+    let safe: String = session_id
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+        .take(64)
+        .collect();
+    let base = dirs::data_local_dir()
+        .unwrap_or_else(|| std::path::PathBuf::from("."))
+        .join("CutRoom")
+        .join("sessions");
+    let _ = std::fs::create_dir_all(&base);
+    base.join(format!("{safe}.cutroom"))
+}
+
+pub fn write_session_autosave_atomic(session_id: &str, project: &Project) -> Result<(), String> {
+    if project.clips.is_empty() && project.assets.is_empty() && project.captions.is_empty() {
+        return Ok(());
+    }
+    let path = session_autosave_path(session_id);
+    let tmp = path.with_extension("cutroom.tmp");
+    let json = serde_json::to_string_pretty(project).map_err(|e| e.to_string())?;
+    std::fs::write(&tmp, json.as_bytes()).map_err(|e| e.to_string())?;
+    let _ = std::fs::rename(&tmp, &path).or_else(|_| {
+        std::fs::copy(&tmp, &path).map(|_| ())?;
+        let _ = std::fs::remove_file(&tmp);
+        Ok::<(), std::io::Error>(())
+    });
+    Ok(())
+}
+
+pub fn has_session_autosave(session_id: &str) -> bool {
+    let p = session_autosave_path(session_id);
+    p.exists() && std::fs::metadata(&p).map(|m| m.len() > 20).unwrap_or(false)
+}
+
+pub fn autosave_path() -> std::path::PathBuf {
+    let base = dirs::data_local_dir()
+        .unwrap_or_else(|| std::path::PathBuf::from("."))
+        .join("CutRoom");
+    let _ = std::fs::create_dir_all(&base);
+    base.join("autosave.cutroom")
+}
+
+pub fn write_autosave_atomic(project: &Project) -> Result<(), String> {
+    // Only persist non-empty edits so a fresh blank window doesn't overwrite recovery data
+    if project.clips.is_empty() && project.assets.is_empty() && project.captions.is_empty() {
+        return Ok(());
+    }
+    let path = autosave_path();
+    let tmp = path.with_extension("cutroom.tmp");
+    let json = serde_json::to_string_pretty(project).map_err(|e| e.to_string())?;
+    std::fs::write(&tmp, json.as_bytes()).map_err(|e| e.to_string())?;
+    let _ = std::fs::rename(&tmp, &path).or_else(|_| {
+        std::fs::copy(&tmp, &path).map(|_| ())?;
+        let _ = std::fs::remove_file(&tmp);
+        Ok::<(), std::io::Error>(())
+    });
+    Ok(())
+}
+
+pub fn has_autosave() -> bool {
+    let p = autosave_path();
+    p.exists() && std::fs::metadata(&p).map(|m| m.len() > 20).unwrap_or(false)
 }
