@@ -469,6 +469,7 @@ button:disabled {
 .preview-stage {
   flex: 1;
   min-height: 0;
+  container-type: size;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1521,4 +1522,172 @@ select:focus {
   display: flex;
   align-items: center;
   gap: 6px;
+}
+
+.studio-human-chip {
+  font-size: 9.5px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(245, 158, 11, 0.36);
+  color: #fbbf24;
+  flex-shrink: 0;
+}
+
+/* ==================== Egolite-Style Ambient Perimeter Glow & Control Handoff Dock ==================== */
+.control-edge-aura {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 860;
+  transition: box-shadow 0.28s ease;
+}
+.control-edge-aura.is-agent {
+  box-shadow:
+    inset 0 0 0 1.5px rgba(56, 189, 248, 0.45),
+    inset 0 0 34px rgba(56, 189, 248, 0.16);
+}
+.control-edge-aura.is-human {
+  box-shadow:
+    inset 0 0 0 1.5px rgba(245, 158, 11, 0.48),
+    inset 0 0 28px rgba(245, 158, 11, 0.14);
+}
+
+.control-handoff-dock {
+  position: fixed;
+  bottom: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 910;
+  display: inline-flex;
+  align-items: center;
+  gap: 11px;
+  padding: 7px 9px 7px 14px;
+  border-radius: 999px;
+  background: rgba(12, 12, 16, 0.90);
+  backdrop-filter: blur(16px);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.10);
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+.control-handoff-dock.is-human {
+  border-color: rgba(245, 158, 11, 0.42);
+  box-shadow: 0 14px 44px rgba(0, 0, 0, 0.78), 0 0 24px rgba(245, 158, 11, 0.14);
+}
+.control-dock-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  background: #38bdf8;
+  box-shadow: 0 0 10px rgba(56, 189, 248, 0.8);
+}
+.control-handoff-dock.is-human .control-dock-dot {
+  background: #f59e0b;
+  box-shadow: 0 0 10px rgba(245, 158, 11, 0.85);
+}
+.control-dock-dot.is-pulse {
+  animation: studio-pulse 1.5s ease-in-out infinite;
+}
+.control-dock-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  line-height: 1.15;
+  padding-right: 4px;
+}
+.control-dock-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #f4f4f5;
+  white-space: nowrap;
+}
+.control-dock-sub {
+  font-size: 10px;
+  color: #a1a1aa;
+  white-space: nowrap;
+}
+.control-handoff-dock.is-human .control-dock-sub {
+  color: #fbbf24;
+  font-weight: 500;
+}
+.control-dock-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #f4f4f5;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background 0.14s, transform 0.1s;
+}
+.control-dock-btn:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+.control-dock-btn.is-primary {
+  background: #f5f5f7;
+  border-color: #f5f5f7;
+  color: #09090b;
+}
+.control-dock-btn.is-primary:hover {
+  background: #ffffff;
+}
+
+/* Compact Responsive Layout for Egolite-Style 2x2 Tiled Multi-Window Concurrent Editing */
+@media (max-width: 1020px) {
+  .panel-library {
+    width: 148px !important;
+    min-width: 138px !important;
+  }
+  .panel-inspector {
+    width: 198px !important;
+    min-width: 190px !important;
+  }
+  .timeline-dock {
+    height: 158px !important;
+    min-height: 148px !important;
+  }
+  .timeline-toolbar {
+    height: 28px !important;
+    padding: 0 8px !important;
+  }
+  .timeline-toolbar .btn-ghost {
+    padding: 2px 5px;
+    font-size: 10.5px;
+  }
+  .timeline-shortcuts-hint {
+    display: none !important;
+  }
+  .preview-transport {
+    height: 30px !important;
+    padding: 0 10px !important;
+  }
+  .session-tabbar {
+    padding: 0 8px;
+    height: 32px;
+  }
+  .topbar {
+    height: 28px;
+    padding: 0 8px;
+  }
+  .control-handoff-dock {
+    bottom: 8px;
+    padding: 5px 8px 5px 11px;
+    gap: 8px;
+  }
+  .control-dock-title {
+    font-size: 10.5px;
+  }
+  .control-dock-sub {
+    font-size: 9.5px;
+  }
+  .control-dock-btn {
+    padding: 4px 10px;
+    font-size: 10.5px;
+  }
 }

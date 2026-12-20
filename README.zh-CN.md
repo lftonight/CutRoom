@@ -1,14 +1,22 @@
-# CutRoom
+<p align="center">
+  <img src="docs/brand/cutroom-logo.svg" alt="CutRoom 电影镜头 C 品牌商标" width="128" height="128" />
+</p>
 
-[English](README.md) | **简体中文**
+<h1 align="center">CutRoom</h1>
 
-> **公开免费下载 · MIT 开源协议 · Windows 轻量原生视频编辑器（单文件仅 ~4.8 MB）**
+<p align="center">
+  <a href="README.md">English</a> | <strong>简体中文</strong>
+</p>
+
+> **公开免费下载 · MIT 开源协议 · Windows 轻量原生视频编辑器（单文件仅 ~4.9 MB）**
 >
-> **CutRoom 是一个完全公开、开源免费的本地 Windows 视频剪辑软件，任何人都可以直接前往本仓库 [Releases](../../releases) 页面免费下载绿色单文件版（免安装、无需登录账号、无水印、无会员付费墙、纯本地运行），专为人工剪辑与多 AI Agent 批量并发剪片工作室打造。完整版本历史请参阅 [`CHANGELOG.md`](CHANGELOG.md)。**
+> **CutRoom 是一个完全公开、开源免费的本地 Windows 视频剪辑软件，任何人都可以直接前往本仓库 [Releases](../../releases) 页面免费下载绿色单文件版（免安装、无需登录账号、无水印、无会员付费墙、纯本地运行），专为人工剪辑与多窗口并发 AI Agent 剪片工作室打造。完整版本历史请参阅 [`CHANGELOG.md`](CHANGELOG.md)。**
 
-![CutRoom v0.7.0 Studio — 多会话暗房界面与多智能体光标](docs/assets/cutroom-ui-preview.png)
+![CutRoom v0.8.0 — 9 光标多智能体实时并发剪辑与全新电影镜头商标](docs/images/cutroom-v080-editor.png)
 
-![CutRoom v0.7.0 Studio Wall — 多智能体并发监控墙](docs/assets/cutroom-studio-wall.png)
+![CutRoom v0.8.0 — 类 Egolite 多窗口原生并发剪辑与人工接管 / 交还给 Agent](docs/images/cutroom-v080-multiwindow.png)
+
+![CutRoom v0.8.0 Studio Wall — 多智能体并发监控墙与 3 路 NVENC 并行导出](docs/images/cutroom-v080-studio-wall.png)
 
 ---
 
@@ -33,10 +41,13 @@
 
 ---
 
-## 2. Agent 优先多开并发工作室、无头自动拉起与全格式导出（`v0.7.0 Studio`）
+## 2. 原生多窗口并发、人工接管/交还 Agent 与电影镜头品牌标识（`v0.8.0`）
 
-面向 **AI 工作室批量粗剪与多 Agent 并发协作**（如 Antigravity 与 WorkBuddy 同时各自剪辑不同视频），**`v0.7.0`** 将 CutRoom 升级为完整的多会话并发引擎（详见 [`docs/FRONTEND_UI.zh-CN.md`](docs/FRONTEND_UI.zh-CN.md)）：
+面向 **AI 工作室批量粗剪与多 Agent 并发协作**（如 Antigravity、WorkBuddy、Claude、Codex 同时各自剪辑不同视频），**`v0.8.0`** 在 `v0.7.0 Studio` 基础上进一步补齐类 Egolite 原生多窗口并行剪辑、接管/交还控制流与全新电影镜头商标（详见 [`docs/FRONTEND_UI.zh-CN.md`](docs/FRONTEND_UI.zh-CN.md)）：
 
+- **全新「电影摄像机镜头 × C」高级感商标（`docs/brand/cutroom-logo.svg`）**：以哑光阳极氧化黑电影摄像机机身、右上角红点 REC 指示灯、多镀膜六叶光圈玻璃镜组，与大开口拉丝银白字母 **「C」** 镜筒融为一体，同步更新至应用顶栏、深色 Windows 11 原生标题栏、多分辨率 `icon.ico` 及 GitHub 品牌资产（内置一键生成脚本 [`scripts/build_brand_icons.mjs`](scripts/build_brand_icons.mjs)）。
+- **类 Egolite 原生多窗口并发弹出（`独立多开 / Pop Out` · `POST /ui/open_window`）**：点击顶栏或 Studio Wall 任意卡片的 **「独立多开」**（或调用 HTTP 接口 `POST /ui/open_window`），即可将多个隔离会话弹出为**多个独立原生编辑窗口**（`?session=<id>`）并排平铺。每个窗口独立渲染各自的视频预览、时间线、导出进度与多鼠标光标群，内置深色 Windows 11 原生标题栏与 CSS 容器查询自适应画布（`100cqw`/`100cqh`），多窗平铺依然清晰不裁切。
+- **底部悬浮「人工接管 / 交还给 Agent」控制条（`POST /sessions/{id}/control`）**：每个编辑工作区底部均内置极简磨砂玻璃悬浮控制胶囊与边缘光晕指示——Agent 自动剪辑时呈现**柔和冷蓝呼吸光边**并支持一键 **「人工接管」**；人工接管后切为**暖琥珀高亮光边**（显示 **「你正在控制」** + 白色 **「交还给 Agent」** 按钮），此时该会话的非只读 MCP 写入自动进入安全暂停锁（`pausedByHuman: true`），避免 Agent 覆盖人工微调，点击 **「交还给 Agent」** 即刻无缝恢复自动剪辑。
 - **Agent 零人工主动拉起 & 纯无头模式（`--headless` / `--background` / `--port-file`）**：彻底告别手动双击与挂前台——Agent 可直接运行 `cutroom.exe --headless --port 0 --port-file worker.json` 启动纯 Rust 无窗口引擎（仅占 **~12 MB 内存**），或 `--background` 静默后台不抢焦点；新版 `scripts/mcp-bridge.mjs` 会在首次收到 MCP 请求时**自动拉起 `cutroom.exe`**。
 - **原生多开并发隔离 + 类 Egolite 并发监控墙（Studio Wall）**：多个 Agent 通过 `POST /mcp?session=<id>`、`X-CutRoom-Session` 或 `create_session` 各自独占完全隔离的工程、素材库、时间线、撤销栈、独立自动备份与并行导出管线，互不干扰；内置 NVENC 并发限流器（`--max-nvenc`，默认 3 路并行，超出自动排队且随时可取消）。顶部标签栏支持 `+` 一键多开与切换，右上角一键切换 **「并发总览 / Studio Wall」** 全景监控所有并发 Agent 进度。
 - **全格式与多画幅导出**：支持 `16:9 / 9:16 / 3:4 / 4:3 / 4:5 / 1:1 / 21:9` 及自定义分辨率、`720p / 1080p / 2K / 4K`，输出 **MP4 (H.264/HEVC NVENC & CPU)**、**MOV (ProRes 422 10-bit)**、**WebM (VP9 + Opus)**、**MKV** 与 **GIF**，提供 `high` / `web` / 极速粗剪 `draft` 三档。
@@ -84,7 +95,7 @@
 
 ### 方式一：直接下载绿色版开箱即用（推荐普通用户）
 
-1. **下载 CutRoom**：前往本仓库右侧 **[Releases](../../releases)** 页面，下载最新版 `CutRoom-v0.7.0-windows-x64.zip`（或独立单文件 `cutroom.exe`，仅 ~4.84 MB）并解压到任意目录。
+1. **下载 CutRoom**：前往本仓库右侧 **[Releases](../../releases)** 页面，下载最新版 `CutRoom-v0.8.0-windows-x64.zip`（或独立单文件 `cutroom.exe`，仅 ~4.94 MB）并解压到任意目录。
 2. **准备 FFmpeg**（用于媒体索引、波形生成与硬件导出）：
    - 在终端执行 `winget install Gyan.FFmpeg` 并重开终端（或将 `ffmpeg.exe` 与 `ffprobe.exe` 放在 `cutroom.exe` 同目录 / 写入系统 `PATH` / 设置环境变量 `CUTROOM_FFMPEG`）。
 3. **（可选）一键安装 8 款免费商用中英文字体**：

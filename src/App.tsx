@@ -6,9 +6,11 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import {
   AlertTriangle,
   Copy,
+  ExternalLink,
   FilePlus,
   Film,
   FolderOpen,
+  Hand,
   History,
   Image as ImageIcon,
   LayoutGrid,
@@ -48,6 +50,7 @@ import { PendingAssetDrop, Timeline } from "./components/Timeline";
 import { Inspector } from "./components/Inspector";
 import { ExportModal } from "./components/ExportModal";
 import { StudioWall } from "./components/StudioWall";
+import { BrandMark } from "./components/BrandMark";
 import {
   AgentCursorOverlay,
   buildMultiCursorSwarmDemoSteps,
@@ -56,6 +59,10 @@ import {
 
 export default function App() {
   const { lang, setLang, t } = useI18n();
+  const pinnedSessionId = useMemo(
+    () => new URLSearchParams(window.location.search).get("session") || null,
+    []
+  );
   const [snap, setSnap] = useState<Snapshot | null>(null);
   const [playhead, setPlayhead] = useState<number>(0);
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
@@ -86,6 +93,7 @@ export default function App() {
 
   const playheadRef = useRef<number>(0);
   const durationRef = useRef<number>(0);
+  const mySessionIdRef = useRef<string>(pinnedSessionId || "default");
   const pendingDropRef = useRef<PendingAssetDrop | null>(null);
   const demoTimersRef = useRef<number[]>([]);
   const refreshTimerRef = useRef<number | null>(null);
@@ -101,6 +109,10 @@ export default function App() {
   const applySnap = useCallback((s: Snapshot) => {
     setSnap(s);
     durationRef.current = s.duration;
+    if (s.playhead > 0 && playheadRef.current === 0) {
+      playheadRef.current = s.playhead;
+      setPlayhead(s.playhead);
+    }
   }, []);
 
   const refreshStudio = useCallback(async () => {
@@ -114,12 +126,29 @@ export default function App() {
 
   const refresh = useCallback(async () => {
     try {
-      const s = await invoke<Snapshot>("get_snapshot");
+      const s = await invoke<Snapshot>("get_snapshot", {
+        sessionId: pinnedSessionId,
+      });
       applySnap(s);
     } catch (e) {
       console.error("Failed to fetch snapshot:", e);
     }
-  }, [applySnap]);
+  }, [applySnap, pinnedSessionId]);
+
+  useEffect(() => {
+    mySessionIdRef.current =
+      pinnedSessionId || studioOverview?.activeSessionId || snap?.sessionId || "default";
+  }, [pinnedSessionId, studioOverview?.activeSessionId, snap?.sessionId]);
+
+  // If user interacts with a popped-out window, keep backend active session synced on focus
+  useEffect(() => {
+    if (!pinnedSessionId) return;
+    const onFocus = () => {
+      invoke("switch_session_cmd", { sessionId: pinnedSessionId }).catch(() => {});
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [pinnedSessionId]);
 
   useEffect(() => {
     refresh();
@@ -201,6 +230,34 @@ export default function App() {
       }
     },
     [refreshStudio, refresh, flash, t]
+  );
+
+  const handleSetControlMode = useCallback(
+    async (sessionId: string, mode: "agent" | "human") => {
+      try {
+        await invoke<string>("set_session_control_cmd", { sessionId, mode });
+        setSnap((prev) => (prev ? { ...prev, controlMode: mode } : prev));
+        if (mode === "human") setAgentCursors([]);
+        await refreshStudio();
+        flash(mode === "human" ? t.flashTookOver : t.flashHandedBack);
+      } catch (e) {
+        console.error("Failed to toggle session control mode:", e);
+      }
+    },
+    [refreshStudio, flash, t]
+  );
+
+  const handlePopOutSession = useCallback(
+    async (sessionId: string) => {
+      try {
+        await invoke<string>("open_session_window_cmd", { sessionId });
+        const found = studioOverview?.sessions.find((s) => s.id === sessionId);
+        flash(t.flashPoppedOut(found?.title || sessionId));
+      } catch (e) {
+        console.error("Failed to pop out session window:", e);
+      }
+    },
+    [studioOverview, flash, t]
   );
 
   // Dynamically register @font-face for all local open-source SIL OFL fonts served by CutRoom HTTP server
@@ -309,9 +366,12 @@ export default function App() {
     let unlistenLang: (() => void) | undefined;
     let unlistenStudio: (() => void) | undefined;
     let unlistenView: (() => void) | undefined;
+    let unlistenControl: (() => void) | undefined;
 
     (async () => {
-      unlistenProj = await listen("project-updated", () => {
+      unlistenProj = await listen<{ sessionId?: string } | null>("project-updated", (ev) => {
+        const sid = ev.payload?.sessionId;
+        if (sid && sid !== mySessionIdRef.current) return;
         if (refreshTimerRef.current !== null) return;
         refreshTimerRef.current = window.setTimeout(() => {
           refreshTimerRef.current = null;
@@ -325,18 +385,22 @@ export default function App() {
           refreshStudio();
         }, 70);
       });
-      unlistenExp = await listen<{ jobId: string; progress: number }>(
+      unlistenExp = await listen<{ sessionId?: string; jobId: string; progress: number }>(
         "export-progress",
         (ev) => {
+          const sid = ev.payload?.sessionId;
+          if (sid && sid !== mySessionIdRef.current) return;
           setExportProgressMap((prev) => ({
             ...prev,
             [ev.payload.jobId]: ev.payload.progress,
           }));
         }
       );
-      unlistenPlay = await listen<{ action: string; time?: number }>(
+      unlistenPlay = await listen<{ sessionId?: string; action: string; time?: number }>(
         "playback-command",
         (ev) => {
+          const sid = ev.payload?.sessionId;
+          if (sid && sid !== mySessionIdRef.current) return;
           if (typeof ev.payload.time === "number") {
             playheadRef.current = ev.payload.time;
             setPlayhead(ev.payload.time);
@@ -346,16 +410,32 @@ export default function App() {
         }
       );
       unlistenCursor = await listen<AgentCursorPayload>("agent-cursor", (ev) => {
+        const sid = ev.payload?.sessionId;
+        if (sid && sid !== mySessionIdRef.current) return;
         applyCursorPayload(ev.payload);
       });
-      unlistenCursorClear = await listen<{ agentId?: string | null }>(
+      unlistenCursorClear = await listen<{ sessionId?: string; agentId?: string | null }>(
         "agent-cursor-clear",
         (ev) => {
+          const sid = ev.payload?.sessionId;
+          if (sid && sid !== mySessionIdRef.current) return;
           const aid = ev.payload?.agentId;
           if (aid) {
             setAgentCursors((prev) => prev.filter((c) => c.agentId !== aid));
           } else {
             setAgentCursors([]);
+          }
+        }
+      );
+      unlistenControl = await listen<{ sessionId?: string; mode?: "agent" | "human" }>(
+        "session-control",
+        (ev) => {
+          const sid = ev.payload?.sessionId;
+          if (sid && sid !== mySessionIdRef.current) return;
+          if (ev.payload?.mode === "human" || ev.payload?.mode === "agent") {
+            const nextMode = ev.payload.mode;
+            setSnap((prev) => (prev ? { ...prev, controlMode: nextMode } : prev));
+            if (nextMode === "human") setAgentCursors([]);
           }
         }
       );
@@ -365,6 +445,7 @@ export default function App() {
         }
       });
       unlistenView = await listen<{ mode?: string }>("set-ui-view", (ev) => {
+        if (pinnedSessionId) return;
         if (ev.payload?.mode === "wall" || ev.payload?.mode === "editor") {
           setViewMode(ev.payload.mode);
           if (ev.payload.mode === "wall") refreshStudio();
@@ -387,10 +468,11 @@ export default function App() {
       unlistenPlay?.();
       unlistenCursor?.();
       unlistenCursorClear?.();
+      unlistenControl?.();
       unlistenLang?.();
       unlistenView?.();
     };
-  }, [refresh, refreshStudio, applyCursorPayload, setLang]);
+  }, [refresh, refreshStudio, applyCursorPayload, setLang, pinnedSessionId]);
 
   // Native Windows Explorer drag-and-drop import (videos, audio, images, .srt)
   useEffect(() => {
@@ -885,7 +967,13 @@ export default function App() {
     snap.project.assets.length === 0;
 
   const sessionsList = studioOverview?.sessions ?? [];
-  const activeSid = studioOverview?.activeSessionId || snap.sessionId || "default";
+  const activeSid = pinnedSessionId || studioOverview?.activeSessionId || snap.sessionId || "default";
+  const activeSessionMeta = sessionsList.find((s) => s.id === activeSid);
+  const controlMode: "agent" | "human" =
+    (activeSessionMeta?.controlMode || snap.controlMode || "agent") === "human"
+      ? "human"
+      : "agent";
+  const activeAgentLabel = activeSessionMeta?.agentName || snap.agentName || "Agent";
 
   const sessionDotColor = (st: string) => {
     if (st === "exporting") return "#f4f4f5";
@@ -896,81 +984,129 @@ export default function App() {
   };
 
   return (
-    <div className="app-shell">
+    <div className={`app-shell ${pinnedSessionId ? "is-popout" : ""}`}>
       {/* Row 1: Egolite-Style Multi-Session Studio Chrome */}
       <div className="session-tabbar">
         <div className="session-tabbar-left">
           <div className="brand" style={{ marginRight: 8, flexShrink: 0 }}>
-            <div className="brand-mark">C</div>
+            <BrandMark size={22} />
             <span>CutRoom</span>
           </div>
 
-          <div className="session-tabs">
-            {sessionsList.map((sess) => {
-              const isActive = viewMode === "editor" && sess.id === activeSid;
-              const expPct =
-                sess.activeExport && sess.activeExport.state === "running"
-                  ? Math.round(sess.activeExport.progress * 100)
-                  : null;
-              return (
-                <div
-                  key={sess.id}
-                  className={`session-tab ${isActive ? "active" : ""}`}
-                  onClick={() => handleSwitchSession(sess.id, true)}
-                  title={`${sess.title} · ${sess.agentName}\n${sess.mcpEndpoint}`}
-                >
-                  <span
-                    className={`studio-dot ${sess.status === "editing" || sess.status === "exporting" ? "is-pulse" : ""}`}
-                    style={{ background: sessionDotColor(sess.status) }}
-                  />
-                  <span className="session-tab-title">{sess.title}</span>
-                  {sess.agentName && sess.agentName !== "Studio" && (
-                    <span className="session-tab-agent">{sess.agentName}</span>
-                  )}
-                  {expPct !== null && (
-                    <span className="session-tab-pct tabular">{expPct}%</span>
-                  )}
-                  {sessionsList.length > 1 && (
-                    <button
-                      className="session-tab-close"
-                      title={t.closeSessionTitle}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleCloseSession(sess.id);
+          {pinnedSessionId ? (
+            <div className="session-tabs">
+              <div className="session-tab active">
+                <span
+                  className={`studio-dot ${
+                    controlMode === "human"
+                      ? ""
+                      : activeSessionMeta?.status === "editing" ||
+                        activeSessionMeta?.status === "exporting" ||
+                        agentCursors.length > 0
+                      ? "is-pulse"
+                      : ""
+                  }`}
+                  style={{
+                    background:
+                      controlMode === "human"
+                        ? "#f59e0b"
+                        : agentCursors.length > 0
+                        ? "#38bdf8"
+                        : sessionDotColor(activeSessionMeta?.status || "idle"),
+                  }}
+                />
+                <span className="session-tab-title">{snap.project.name}</span>
+                <span className="session-tab-agent">{activeAgentLabel}</span>
+                {activeSessionMeta?.activeExport?.state === "running" && (
+                  <span className="session-tab-pct tabular">
+                    {Math.round(activeSessionMeta.activeExport.progress * 100)}%
+                  </span>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="session-tabs">
+              {sessionsList.map((sess) => {
+                const isActive = viewMode === "editor" && sess.id === activeSid;
+                const expPct =
+                  sess.activeExport && sess.activeExport.state === "running"
+                    ? Math.round(sess.activeExport.progress * 100)
+                    : null;
+                return (
+                  <div
+                    key={sess.id}
+                    className={`session-tab ${isActive ? "active" : ""}`}
+                    onClick={() => handleSwitchSession(sess.id, true)}
+                    title={`${sess.title} · ${sess.agentName}\n${sess.mcpEndpoint}`}
+                  >
+                    <span
+                      className={`studio-dot ${sess.status === "editing" || sess.status === "exporting" ? "is-pulse" : ""}`}
+                      style={{
+                        background:
+                          sess.controlMode === "human" ? "#f59e0b" : sessionDotColor(sess.status),
                       }}
-                    >
-                      <X size={10} />
-                    </button>
-                  )}
-                </div>
-              );
-            })}
-            <button
-              className="session-add-btn"
-              title={t.newSessionTitle}
-              onClick={handleCreateSession}
-            >
-              <Plus size={12.5} />
-            </button>
-          </div>
+                    />
+                    <span className="session-tab-title">{sess.title}</span>
+                    {sess.agentName && sess.agentName !== "Studio" && (
+                      <span className="session-tab-agent">{sess.agentName}</span>
+                    )}
+                    {expPct !== null && (
+                      <span className="session-tab-pct tabular">{expPct}%</span>
+                    )}
+                    {sessionsList.length > 1 && (
+                      <button
+                        className="session-tab-close"
+                        title={t.closeSessionTitle}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleCloseSession(sess.id);
+                        }}
+                      >
+                        <X size={10} />
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+              <button
+                className="session-add-btn"
+                title={t.newSessionTitle}
+                onClick={handleCreateSession}
+              >
+                <Plus size={12.5} />
+              </button>
+            </div>
+          )}
         </div>
 
         <div className="session-tabbar-right">
-          <button
-            className={`btn-studio-wall ${viewMode === "wall" ? "active" : ""}`}
-            onClick={() => {
-              const next = viewMode === "wall" ? "editor" : "wall";
-              setViewMode(next);
-              if (next === "wall") refreshStudio();
-            }}
-          >
-            <LayoutGrid size={11.5} />
-            <span>
-              {viewMode === "wall"
-                ? t.studioBackEditor
-                : t.studioWallBtn(Math.max(1, sessionsList.length))}
-            </span>
-          </button>
+          {!pinnedSessionId && viewMode === "editor" && (
+            <button
+              className="btn-studio-wall"
+              title={t.popOutTitle}
+              onClick={() => handlePopOutSession(activeSid)}
+            >
+              <ExternalLink size={11.5} />
+              <span>{t.popOutWindow}</span>
+            </button>
+          )}
+          {!pinnedSessionId && (
+            <button
+              className={`btn-studio-wall ${viewMode === "wall" ? "active" : ""}`}
+              onClick={() => {
+                const next = viewMode === "wall" ? "editor" : "wall";
+                setViewMode(next);
+                if (next === "wall") refreshStudio();
+              }}
+            >
+              <LayoutGrid size={11.5} />
+              <span>
+                {viewMode === "wall"
+                  ? t.studioBackEditor
+                  : t.studioWallBtn(Math.max(1, sessionsList.length))}
+              </span>
+            </button>
+          )}
 
           <div className="lang-switch" title={t.langToggleTitle} role="group" aria-label="Language">
             <button
@@ -1203,6 +1339,7 @@ export default function App() {
           overview={studioOverview}
           mediaBaseUrl={snap.runtime.mediaBaseUrl}
           onInspectSession={(sid) => handleSwitchSession(sid, true)}
+          onPopOutSession={handlePopOutSession}
           onCreateSession={handleCreateSession}
           onCloseSession={handleCloseSession}
           onCancelSessionExport={handleCancelSessionExport}
@@ -1683,10 +1820,59 @@ export default function App() {
         </div>
       )}
 
+      {/* Egolite-Style Ambient Perimeter Edge Glow & Floating Control Handoff Dock */}
+      {viewMode === "editor" && (
+        <>
+          {(controlMode === "human" || agentCursors.length > 0) && (
+            <div
+              className={`control-edge-aura ${
+                controlMode === "human" ? "is-human" : "is-agent"
+              }`}
+            />
+          )}
+          <div className={`control-handoff-dock ${controlMode === "human" ? "is-human" : "is-agent"}`}>
+            <span
+              className={`control-dock-dot ${
+                controlMode === "agent" && agentCursors.length > 0 ? "is-pulse" : ""
+              }`}
+            />
+            <div className="control-dock-meta">
+              <span className="control-dock-title">
+                {snap.project.name}
+              </span>
+              <span className="control-dock-sub">
+                {controlMode === "human"
+                  ? t.controlHumanActive
+                  : agentCursors.length > 0
+                  ? t.controlAgentActive(activeAgentLabel)
+                  : t.controlAgentReady(activeAgentLabel)}
+              </span>
+            </div>
+            {controlMode === "human" ? (
+              <button
+                className="control-dock-btn is-primary"
+                onClick={() => handleSetControlMode(activeSid, "agent")}
+              >
+                <Sparkles size={11.5} />
+                <span>{t.btnHandBack}</span>
+              </button>
+            ) : (
+              <button
+                className="control-dock-btn"
+                onClick={() => handleSetControlMode(activeSid, "human")}
+              >
+                <Hand size={11.5} />
+                <span>{t.btnTakeOver}</span>
+              </button>
+            )}
+          </div>
+        </>
+      )}
+
       {/* Live Multi-Agent Multiplayer Cursors Overlay (Editor view only so Studio Wall stays unobstructed) */}
       <AgentCursorOverlay
         cursors={agentCursors}
-        enabled={agentCursorsEnabled && viewMode === "editor"}
+        enabled={agentCursorsEnabled && viewMode === "editor" && controlMode === "agent"}
       />
 
       {exportOpen && (

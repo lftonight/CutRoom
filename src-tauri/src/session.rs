@@ -3,9 +3,10 @@ use crate::mcp::SharedState;
 use crate::model::{ClipKind, EditorStore, ExportJobStatus, RuntimeInfo, VoiceInfo};
 use serde::Serialize;
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
-use tauri::Emitter;
+use tauri::{Emitter, Manager};
 use tokio::sync::{watch, Mutex, Semaphore};
 use uuid::Uuid;
 
@@ -118,6 +119,7 @@ pub struct SessionMeta {
     pub created_at_ms: u64,
     pub last_active_ms: u64,
     pub last_action: String,
+    pub control_mode: String,
 }
 
 #[derive(Clone)]
@@ -144,6 +146,7 @@ pub struct SessionSummary {
     pub caption_count: usize,
     pub duration: f64,
     pub status: String,
+    pub control_mode: String,
     pub last_action: String,
     pub last_active_ms: u64,
     pub preview_asset_id: Option<String>,
@@ -229,6 +232,7 @@ impl StudioManager {
             created_at_ms: now_ms(),
             last_active_ms: now_ms(),
             last_action: "Ready".to_string(),
+            control_mode: "agent".to_string(),
         }));
 
         let shared = SharedState {
@@ -302,9 +306,117 @@ impl StudioManager {
         }
         self.emit_studio_updated();
         if let Some(ref handle) = self.app_handle {
-            let _ = handle.emit("project-updated", ());
+            let _ = handle.emit("project-updated", serde_json::json!({ "sessionId": id }));
         }
         Ok(state)
+    }
+
+    pub async fn set_control_mode(&self, id: &str, mode: &str) -> Result<String, String> {
+        let normalized = if mode.eq_ignore_ascii_case("human") {
+            "human"
+        } else {
+            "agent"
+        };
+        let state = self
+            .get_session(id)
+            .await
+            .ok_or_else(|| format!("Session not found: {id}"))?;
+        {
+            let mut meta = state.session_meta.lock().await;
+            meta.control_mode = normalized.to_string();
+            meta.last_active_ms = now_ms();
+            meta.last_action = if normalized == "human" {
+                "Human takeover".to_string()
+            } else {
+                "Handed back to Agent".to_string()
+            };
+        }
+        if normalized == "human" {
+            state.emit_clear_agent_cursors(None);
+        }
+        self.emit_studio_updated();
+        if let Some(ref handle) = self.app_handle {
+            let _ = handle.emit(
+                "session-control",
+                serde_json::json!({ "sessionId": id, "mode": normalized }),
+            );
+            let _ = handle.emit("project-updated", serde_json::json!({ "sessionId": id }));
+        }
+        Ok(normalized.to_string())
+    }
+
+    pub async fn open_session_window(
+        &self,
+        id: &str,
+        x: Option<f64>,
+        y: Option<f64>,
+        width: Option<f64>,
+        height: Option<f64>,
+    ) -> Result<String, String> {
+        let handle = self
+            .app_handle
+            .as_ref()
+            .ok_or_else(|| "GUI window unavailable in headless mode".to_string())?
+            .clone();
+        let state = self
+            .get_session(id)
+            .await
+            .ok_or_else(|| format!("Session not found: {id}"))?;
+        let meta = state.session_meta.lock().await.clone();
+        let label = format!("session-{}", sanitize_session_id(id));
+        let title = format!("CutRoom — {} ({})", meta.title, meta.agent_name);
+
+        if let Some(existing) = handle.get_webview_window(&label) {
+            if let (Some(w), Some(h)) = (width, height) {
+                let _ = existing.set_size(tauri::Size::Logical(tauri::LogicalSize::new(w, h)));
+            }
+            if let (Some(px), Some(py)) = (x, y) {
+                let _ = existing.set_position(tauri::Position::Logical(tauri::LogicalPosition::new(px, py)));
+            }
+            let _ = existing.unminimize();
+            let _ = existing.set_focus();
+            return Ok(label);
+        }
+
+        let url_str = format!("index.html?session={}", sanitize_session_id(id));
+        let w = width.unwrap_or(960.0).clamp(640.0, 2400.0);
+        let h = height.unwrap_or(560.0).clamp(420.0, 1400.0);
+
+        let mut builder = tauri::WebviewWindowBuilder::new(
+            &handle,
+            &label,
+            tauri::WebviewUrl::App(PathBuf::from(url_str)),
+        )
+        .title(&title)
+        .theme(Some(tauri::Theme::Dark))
+        .inner_size(w, h)
+        .min_inner_size(640.0, 420.0)
+        .resizable(true);
+
+        if let (Some(px), Some(py)) = (x, y) {
+            builder = builder.position(px, py);
+        } else {
+            builder = builder.center();
+        }
+
+        builder
+            .build()
+            .map_err(|e| format!("Failed to open session window: {e}"))?;
+        Ok(label)
+    }
+
+    pub fn close_popout_windows(&self) -> usize {
+        let Some(ref handle) = self.app_handle else {
+            return 0;
+        };
+        let mut closed = 0;
+        for (label, win) in handle.webview_windows() {
+            if label.starts_with("session-") {
+                let _ = win.close();
+                closed += 1;
+            }
+        }
+        closed
     }
 
     pub async fn create_session(
@@ -365,6 +477,7 @@ impl StudioManager {
             created_at_ms: now_ms(),
             last_active_ms: now_ms(),
             last_action: "Session created".to_string(),
+            control_mode: "agent".to_string(),
         }));
 
         let shared = SharedState {
@@ -626,6 +739,7 @@ impl StudioManager {
                 caption_count: store.project.captions.len(),
                 duration: store.project.duration(),
                 status: status.to_string(),
+                control_mode: meta.control_mode,
                 last_action: meta.last_action,
                 last_active_ms: meta.last_active_ms,
                 preview_asset_id,

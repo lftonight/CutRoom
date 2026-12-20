@@ -1,7 +1,7 @@
 {
   "name": "cutroom",
   "private": true,
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Lightweight native Windows open-source video editor with NVENC hardware acceleration and MCP AI agent collaboration",
   "type": "module",
   "scripts": {

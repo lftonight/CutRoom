@@ -303,6 +303,7 @@ export interface SessionSummary {
   captionCount: number;
   duration: number;
   status: "idle" | "editing" | "queued" | "exporting" | "done" | "error";
+  controlMode?: "agent" | "human";
   lastAction: string;
   lastActiveMs: number;
   previewAssetId?: string | null;
@@ -334,6 +335,8 @@ export interface LookPresetInfo {
 
 export interface Snapshot {
   sessionId?: string;
+  agentName?: string;
+  controlMode?: "agent" | "human";
   project: Project;
   playhead: number;
   duration: number;
@@ -659,6 +662,7 @@ export function buildCssFilterFromGrade(
 }
 
 export interface AgentCursorPayload {
+  sessionId?: string | null;
   agentId: string;
   agentName: string;
   color: string;

@@ -6,6 +6,26 @@ All notable changes to **CutRoom** are documented in this file.
 
 ---
 
+## [v0.8.0] — 2026-12-20 — Cinema-Lens "C" Brand Identity, Multi-Window Pop-Out & Egolite-Style Agent Control Handoff
+
+### Highlights / 核心升级
+
+- **New Signature Cinema-Lens "C" Trademark & Native Icon Suite** (`docs/brand/cutroom-logo.svg`, `src/components/BrandMark.tsx`, `src-tauri/icons/*`, `scripts/build_brand_icons.mjs`)
+  - Designed an anodized matte-black cinema camera squircle with ruby REC tally indicator, radial focus barrel markings, multi-coated 6-blade optical aperture glass core, and a bold brushed-silver **"C"** cinema lens barrel.
+  - Synchronized across the in-app React chrome, HTML SVG favicon, multi-resolution Windows `icon.ico` (`16px`–`256px`), GitHub README hero, and dark Windows 11 native window titlebars.
+
+- **True Multi-Window Concurrent Pop-Out (`?session=<id>` + `POST /ui/open_window`)** (`src-tauri/src/session.rs`, `src-tauri/src/mcp.rs`, `src-tauri/src/lib.rs`, `src-tauri/capabilities/default.json`, `src/App.tsx`, `src/components/StudioWall.tsx`)
+  - Pop out any isolated session into its own real native CutRoom editor window via the topbar/Studio Wall **`Pop Out`** button or HTTP `POST /ui/open_window` (`session_id`, `x`, `y`, `width`, `height`) and `POST /ui/close_windows`.
+  - Upgraded Tauri event broadcasts (`project-updated`, `agent-cursor`, `agent-cursor-clear`, `playback-command`, `export-progress`, `session-control`) with per-session routing so multiple tiled native editor windows run independent live multi-cursor swarms simultaneously with zero cross-talk.
+  - Enabled dark native Windows 11 titlebars (`theme: Dark`) and upgraded `PreviewPlayer` to CSS Container Queries (`100cqw`/`100cqh`) + compact responsive layout so 16:9, 9:16, 3:4, and 21:9 viewports stay crisp in 2×2 tiled multi-window grids.
+
+- **Egolite-Style `Take Over` / `Hand Back to Agent` Floating Control Dock & MCP Human Lock** (`src-tauri/src/session.rs`, `src-tauri/src/mcp.rs`, `src/App.tsx`, `src/styles.css`)
+  - Added per-session `controlMode` (`"agent"` | `"human"`) with Tauri command `set_session_control_cmd` and REST endpoint `POST /sessions/{id}/control`.
+  - Added frosted-glass bottom-center floating control dock + subtle ambient perimeter glow (sky-blue during autonomous Agent editing with **`Take Over`**, warm amber during manual fine-tuning with **`You're in control · Hand Back to Agent`**).
+  - Non-readonly MCP tool calls automatically pause safely (`pausedByHuman: true`) while a human holds control, resuming instantaneously the moment control is handed back to the Agent.
+
+---
+
 ## [v0.7.0] — 2026-12-20 — CutRoom Studio: Multi-Session Concurrency, Headless Auto-Launch, Multi-Format 4K Export & EN/中文 UI
 
 ### Highlights / 核心升级

@@ -1,14 +1,22 @@
-# CutRoom
+<p align="center">
+  <img src="docs/brand/cutroom-logo.svg" alt="CutRoom Cinema-Lens C Trademark" width="128" height="128" />
+</p>
 
-**English** | [简体中文](README.zh-CN.md)
+<h1 align="center">CutRoom</h1>
 
-> **Free, Public & Open-Source (MIT) · Lightweight Native Windows Video Editor (~4.8 MB single executable)**
+<p align="center">
+  <strong>English</strong> | <a href="README.zh-CN.md">简体中文</a>
+</p>
+
+> **Free, Public & Open-Source (MIT) · Lightweight Native Windows Video Editor (~4.9 MB single executable)**
 >
-> **CutRoom is a 100% public, free, open-source video editor for Windows that anyone can download directly from [GitHub Releases](https://github.com/lftonight/CutRoom/releases)** — zero installation, no sign-in, no watermarks, no subscriptions, and 100% local execution. Built for both humans and **concurrent AI Agent video studios** (Antigravity, WorkBuddy, Claude Code, Codex, and headless batch pipelines). See [`CHANGELOG.md`](CHANGELOG.md) for full release history.
+> **CutRoom is a 100% public, free, open-source video editor for Windows that anyone can download directly from [GitHub Releases](https://github.com/lftonight/CutRoom/releases)** — zero installation, no sign-in, no watermarks, no subscriptions, and 100% local execution. Built for both humans and **concurrent multi-window AI Agent video studios** (Antigravity, WorkBuddy, Claude Code, Codex, and headless batch pipelines). See [`CHANGELOG.md`](CHANGELOG.md) for full release history.
 
-![CutRoom v0.7.0 Studio — Multi-Session Darkroom UI & Live Swarm Cursors](docs/assets/cutroom-ui-preview.png)
+![CutRoom v0.8.0 — Live 9-Agent Swarm Editing & Cinema-Lens Identity](docs/images/cutroom-v080-editor.png)
 
-![CutRoom v0.7.0 Studio Wall — Concurrent Multi-Agent Monitoring](docs/assets/cutroom-studio-wall.png)
+![CutRoom v0.8.0 — Egolite-Style Multi-Window Concurrent Workspaces & Live Human Takeover / Hand Back to Agent](docs/images/cutroom-v080-multiwindow.png)
+
+![CutRoom v0.8.0 Studio Wall — Concurrent Multi-Agent Monitoring & 3/3 NVENC Parallel Exports](docs/images/cutroom-v080-studio-wall.png)
 
 ---
 
@@ -33,10 +41,13 @@
 
 ---
 
-## 2. Agent-First Multi-Session Studio, Headless CLI & Multi-Format Export (`v0.7.0`)
+## 2. Multi-Window Concurrent Studio, Human/Agent Control Handoff & New Cinema-Lens Identity (`v0.8.0`)
 
-Designed as a **batch-editing video studio for concurrent AI Agents** (Antigravity, WorkBuddy, Claude Code, Codex, and custom pipelines), **`v0.7.0`** upgrades CutRoom into a full multi-session workspace (see [`docs/FRONTEND_UI.md`](docs/FRONTEND_UI.md)):
+Designed as a **batch-editing video studio for concurrent AI Agents** (Antigravity, WorkBuddy, Claude Code, Codex, and custom pipelines), **`v0.8.0`** builds on `v0.7.0 Studio` with true multi-window pop-out workspaces, Egolite-style human takeover/hand-back controls, and a new precision **Cinema-Lens "C"** brand identity (see [`docs/FRONTEND_UI.md`](docs/FRONTEND_UI.md)):
 
+- **New Precision Cinema-Lens "C" Trademark (`docs/brand/cutroom-logo.svg`)**: Anodized matte-black cinema camera chassis + multi-coated optical aperture lens sculpted into a bold brushed-silver **"C"** with ruby REC tally dot — synced across the app topbar, dark Windows 11 native titlebar, multi-resolution `icon.ico`, and GitHub brand assets (rebuilt via [`scripts/build_brand_icons.mjs`](scripts/build_brand_icons.mjs)).
+- **True Egolite-Style Multi-Window Concurrent Pop-Out (`Pop Out` / `POST /ui/open_window`)**: Click **`Pop Out`** on any Studio Wall card or top bar (or call `POST /ui/open_window` with `session_id`, `x`, `y`, `width`, `height`) to spawn real independent native CutRoom editor windows (`?session=<id>`) tiled side-by-side. Every popped-out window subscribes only to its own session events, flies its own live multi-cursor swarm, and adapts seamlessly via CSS Container Queries (`100cqw`/`100cqh`) and dark native Windows 11 chrome.
+- **Egolite-Style `Take Over` / `Hand Back to Agent` Floating Control Dock (`POST /sessions/{id}/control`)**: Every workspace features a restrained frosted-glass control capsule at the bottom center plus subtle ambient perimeter edge lighting — **sky-blue glow** while AI Agents autonomously edit (`Take Over` button ready), flipping instantly to **warm amber glow** (`You're in control · Hand Back to Agent`) when a human steps in. While under human control, non-readonly MCP writes safely pause (`pausedByHuman: true`) so Agents never overwrite your manual tweaks until you click **`Hand Back to Agent`**.
 - **Zero-Click Auto-Launch & Pure Headless Mode (`--headless` / `--background` / `--port-file`)**: Agents no longer need a human to double-click `cutroom.exe`. Run `cutroom.exe --headless --port 0 --port-file worker.json` for a pure-Rust zero-window server (~12 MB RAM!), `--background` to keep the Studio Monitor minimized without stealing focus, or connect via `scripts/mcp-bridge.mjs` which **automatically spawns `cutroom.exe`** on first call.
 - **True Multi-Session Concurrency + Egolite-Style Studio Wall**: Run Antigravity, WorkBuddy, and N batch scripts simultaneously on one CutRoom Studio server (`POST /mcp?session=<id>`, `X-CutRoom-Session`, or `create_session`). Every session owns an isolated project, media bin, timeline, undo stack, per-session autosave, and parallel export pipeline protected by a configurable NVENC concurrency gate (`--max-nvenc`, default 3). Switch between live session tabs at the top bar, click `+` to open a new workspace, or toggle **`Studio Wall`** to monitor all concurrent Agents side-by-side.
 - **Full Multi-Format & Multi-Aspect Export**: Export `16:9`, `9:16`, `3:4`, `4:3`, `4:5`, `1:1`, `21:9`, or custom `width×height` at `720p / 1080p / 2K / 4K` to **MP4 (H.264/HEVC NVENC & CPU)**, **MOV (ProRes 422 10-bit + PCM)**, **WebM (VP9 + Opus)**, **MKV**, or **Animated GIF**, with `high`, `web`, and ultrafast `draft` batch modes.
@@ -84,7 +95,7 @@ Every script needed to build from scratch, fetch free commercial fonts, bridge M
 
 ### Option 1: Download the Portable Release (Recommended)
 
-1. **Download**: Open [**GitHub Releases**](https://github.com/lftonight/CutRoom/releases) and download `CutRoom-v0.7.0-windows-x64.zip` (or standalone `cutroom.exe`, ~4.84 MB) and unzip anywhere.
+1. **Download**: Open [**GitHub Releases**](https://github.com/lftonight/CutRoom/releases) and download `CutRoom-v0.8.0-windows-x64.zip` (or standalone `cutroom.exe`, ~4.94 MB) and unzip anywhere.
 2. **Install FFmpeg** (used for media probing, waveforms, and hardware export):
    ```powershell
    winget install Gyan.FFmpeg

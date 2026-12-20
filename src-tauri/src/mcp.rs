@@ -33,6 +33,8 @@ use uuid::Uuid;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentCursorPayload {
+    #[serde(default)]
+    pub session_id: Option<String>,
     pub agent_id: String,
     pub agent_name: String,
     pub color: String,
@@ -64,15 +66,7 @@ impl SharedState {
     pub fn emit_project_updated(&self) {
         if let Some(ref handle) = self.app_handle {
             let _ = handle.emit("studio-updated", ());
-            let handle_clone = handle.clone();
-            let sid = self.session_id.clone();
-            let active = self.active_session_id.clone();
-            tokio::spawn(async move {
-                let cur = active.lock().await.clone();
-                if cur == sid {
-                    let _ = handle_clone.emit("project-updated", ());
-                }
-            });
+            let _ = handle.emit("project-updated", json!({ "sessionId": self.session_id }));
         }
         // Background atomic per-session autosave for crash recovery
         let store = self.store.clone();
@@ -118,46 +112,27 @@ impl SharedState {
 
     pub fn emit_playback_command(&self, action: &str, time: Option<f64>) {
         if let Some(ref handle) = self.app_handle {
-            let handle_clone = handle.clone();
-            let sid = self.session_id.clone();
-            let active = self.active_session_id.clone();
-            let act = action.to_string();
-            tokio::spawn(async move {
-                if *active.lock().await == sid {
-                    let _ = handle_clone.emit(
-                        "playback-command",
-                        json!({ "action": act, "time": time }),
-                    );
-                }
-            });
+            let _ = handle.emit(
+                "playback-command",
+                json!({ "sessionId": self.session_id, "action": action, "time": time }),
+            );
         }
     }
 
     pub fn emit_agent_cursor(&self, cursor: &AgentCursorPayload) {
         if let Some(ref handle) = self.app_handle {
-            let handle_clone = handle.clone();
-            let sid = self.session_id.clone();
-            let active = self.active_session_id.clone();
-            let payload = cursor.clone();
-            tokio::spawn(async move {
-                if *active.lock().await == sid {
-                    let _ = handle_clone.emit("agent-cursor", &payload);
-                }
-            });
+            let mut payload = cursor.clone();
+            payload.session_id = Some(self.session_id.clone());
+            let _ = handle.emit("agent-cursor", &payload);
         }
     }
 
     pub fn emit_clear_agent_cursors(&self, agent_id: Option<&str>) {
         if let Some(ref handle) = self.app_handle {
-            let handle_clone = handle.clone();
-            let sid = self.session_id.clone();
-            let active = self.active_session_id.clone();
-            let aid = agent_id.map(String::from);
-            tokio::spawn(async move {
-                if *active.lock().await == sid {
-                    let _ = handle_clone.emit("agent-cursor-clear", json!({ "agentId": aid }));
-                }
-            });
+            let _ = handle.emit(
+                "agent-cursor-clear",
+                json!({ "sessionId": self.session_id, "agentId": agent_id }),
+            );
         }
     }
 }
@@ -189,12 +164,15 @@ pub fn build_router(studio: StudioManager) -> Router {
         .route("/sessions", get(list_sessions_handler).post(create_session_handler))
         .route("/sessions/{session_id}", delete(close_session_handler))
         .route("/sessions/{session_id}/activate", post(activate_session_handler))
+        .route("/sessions/{session_id}/control", post(control_session_handler))
         .route("/media/{asset_id}", get(media_range_handler))
         .route("/thumb/{asset_id}", get(thumb_handler))
         .route("/sfx/{sfx_id}", get(sfx_handler))
         .route("/font/{font_id}", get(font_handler))
         .route("/ui/lang", post(ui_lang_handler))
         .route("/ui/view", post(ui_view_handler))
+        .route("/ui/open_window", post(ui_open_window_handler))
+        .route("/ui/close_windows", post(ui_close_windows_handler))
         .route("/mcp", post(mcp_handler))
         .layer(cors)
         .with_state(studio)
@@ -207,10 +185,12 @@ async fn health_handler(State(studio): State<StudioManager>) -> impl IntoRespons
     Json(json!({
         "ok": true,
         "name": "CutRoom",
-        "version": "0.7.0",
+        "version": "0.8.0",
         "pid": std::process::id(),
         "headless": studio.headless,
         "multiSession": true,
+        "multiWindow": true,
+        "controlHandoff": true,
         "sessions": session_count,
         "maxNvenc": studio.max_nvenc,
         "runtime": store.runtime,
@@ -287,6 +267,51 @@ async fn activate_session_handler(
         Ok(_) => Json(json!({ "ok": true, "activeSessionId": session_id })).into_response(),
         Err(e) => (StatusCode::NOT_FOUND, Json(json!({ "ok": false, "error": e }))).into_response(),
     }
+}
+
+#[derive(Deserialize)]
+struct ControlBody {
+    mode: String,
+}
+
+async fn control_session_handler(
+    State(studio): State<StudioManager>,
+    AxumPath(session_id): AxumPath<String>,
+    Json(body): Json<ControlBody>,
+) -> impl IntoResponse {
+    match studio.set_control_mode(&session_id, &body.mode).await {
+        Ok(mode) => Json(json!({ "ok": true, "sessionId": session_id, "mode": mode })).into_response(),
+        Err(e) => (StatusCode::NOT_FOUND, Json(json!({ "ok": false, "error": e }))).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OpenWindowBody {
+    #[serde(alias = "session_id")]
+    session_id: String,
+    x: Option<f64>,
+    y: Option<f64>,
+    width: Option<f64>,
+    height: Option<f64>,
+}
+
+async fn ui_open_window_handler(
+    State(studio): State<StudioManager>,
+    Json(body): Json<OpenWindowBody>,
+) -> impl IntoResponse {
+    match studio
+        .open_session_window(&body.session_id, body.x, body.y, body.width, body.height)
+        .await
+    {
+        Ok(label) => Json(json!({ "ok": true, "window": label, "sessionId": body.session_id })).into_response(),
+        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "error": e }))).into_response(),
+    }
+}
+
+async fn ui_close_windows_handler(State(studio): State<StudioManager>) -> impl IntoResponse {
+    let closed = studio.close_popout_windows();
+    Json(json!({ "ok": true, "closed": closed }))
 }
 
 #[derive(Deserialize)]
@@ -1588,6 +1613,7 @@ async fn emit_auto_cursor_for_tool(
         };
 
     state.emit_agent_cursor(&AgentCursorPayload {
+        session_id: Some(state.session_id.clone()),
         agent_id,
         agent_name,
         color,
@@ -1607,6 +1633,7 @@ async fn emit_auto_cursor_for_tool(
 
 fn parse_cursor_payload(v: &Value) -> AgentCursorPayload {
     AgentCursorPayload {
+        session_id: None,
         agent_id: v["agent_id"]
             .as_str()
             .or_else(|| v["agentId"].as_str())
@@ -1731,55 +1758,79 @@ async fn mcp_handler(
                         | "list_looks"
                 );
 
-                // Record live activity on this session for Studio Wall & Tab Strip (ignore read-only polls)
-                if !is_readonly_poll {
-                    let mut meta = state.session_meta.lock().await;
-                    meta.last_active_ms = now_ms();
-                    meta.last_action = name.to_string();
-                    if let Some(ref ag) = agent_hint {
-                        if !ag.trim().is_empty() {
-                            meta.agent_name = ag.trim().to_string();
-                        }
-                    }
-                    drop(meta);
-                    studio.emit_studio_updated();
-                }
+                // Respect Egolite-style Human Takeover lock on non-readonly tools
+                let human_locked = if !is_readonly_poll && args["_force"].as_bool() != Some(true) {
+                    let meta = state.session_meta.lock().await;
+                    meta.control_mode == "human"
+                } else {
+                    false
+                };
 
-                if matches!(
-                    name,
-                    "import_media" | "generate_voiceover" | "export" | "detect_silences"
-                ) {
-                    emit_auto_cursor_for_tool(&state, &headers, name, &args, true).await;
-                }
-                match execute_mcp_tool(&state, name, args.clone()).await {
-                    Ok(content) => {
-                        if !is_readonly_poll {
-                            emit_auto_cursor_for_tool(&state, &headers, name, &args, false).await;
-                            let mut meta = state.session_meta.lock().await;
-                            meta.last_active_ms = now_ms();
-                            if name != "export" {
-                                meta.last_action = name.to_string();
+                if human_locked {
+                    Ok(json!({
+                        "content": [{
+                            "type": "text",
+                            "text": json!({
+                                "ok": false,
+                                "pausedByHuman": true,
+                                "sessionId": state.session_id,
+                                "message": "User is currently in control of this workspace. Wait until the user clicks 'Hand Back to Agent'."
+                            }).to_string()
+                        }],
+                        "isError": true
+                    }))
+                } else {
+                    // Record live activity on this session for Studio Wall & Tab Strip (ignore read-only polls)
+                    if !is_readonly_poll {
+                        let mut meta = state.session_meta.lock().await;
+                        meta.last_active_ms = now_ms();
+                        meta.last_action = name.to_string();
+                        if let Some(ref ag) = agent_hint {
+                            if !ag.trim().is_empty() {
+                                meta.agent_name = ag.trim().to_string();
                             }
-                            drop(meta);
-                            studio.emit_studio_updated();
                         }
-                        Ok(json!({ "content": content, "isError": false }))
+                        drop(meta);
+                        studio.emit_studio_updated();
                     }
-                    Err(err) => {
-                        {
-                            let mut store = state.store.lock().await;
-                            store.log_mcp(name, format!("Error: {err}"), false);
+
+                    if matches!(
+                        name,
+                        "import_media" | "generate_voiceover" | "export" | "detect_silences"
+                    ) {
+                        emit_auto_cursor_for_tool(&state, &headers, name, &args, true).await;
+                    }
+                    match execute_mcp_tool(&state, name, args.clone()).await {
+                        Ok(content) => {
+                            if !is_readonly_poll {
+                                emit_auto_cursor_for_tool(&state, &headers, name, &args, false)
+                                    .await;
+                                let mut meta = state.session_meta.lock().await;
+                                meta.last_active_ms = now_ms();
+                                if name != "export" {
+                                    meta.last_action = name.to_string();
+                                }
+                                drop(meta);
+                                studio.emit_studio_updated();
+                            }
+                            Ok(json!({ "content": content, "isError": false }))
                         }
-                        {
-                            let mut meta = state.session_meta.lock().await;
-                            meta.last_active_ms = now_ms();
-                            meta.last_action = format!("{name} (error)");
+                        Err(err) => {
+                            {
+                                let mut store = state.store.lock().await;
+                                store.log_mcp(name, format!("Error: {err}"), false);
+                            }
+                            {
+                                let mut meta = state.session_meta.lock().await;
+                                meta.last_active_ms = now_ms();
+                                meta.last_action = format!("{name} (error)");
+                            }
+                            state.emit_project_updated();
+                            Ok(json!({
+                                "content": [{ "type": "text", "text": err }],
+                                "isError": true
+                            }))
                         }
-                        state.emit_project_updated();
-                        Ok(json!({
-                            "content": [{ "type": "text", "text": err }],
-                            "isError": true
-                        }))
                     }
                 }
             }

@@ -32,6 +32,8 @@ use uuid::Uuid;
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
     pub session_id: String,
+    pub agent_name: String,
+    pub control_mode: String,
     pub project: Project,
     pub playhead: f64,
     pub duration: f64,
@@ -58,6 +60,10 @@ pub struct LookPresetInfo {
 }
 
 async fn make_snapshot(state: &SharedState) -> Snapshot {
+    let (agent_name, control_mode) = {
+        let m = state.session_meta.lock().await;
+        (m.agent_name.clone(), m.control_mode.clone())
+    };
     let store = state.store.lock().await;
     let proj_clone = store.project.clone();
     let sid = state.session_id.clone();
@@ -65,6 +71,8 @@ async fn make_snapshot(state: &SharedState) -> Snapshot {
     jobs.sort_by(|a, b| a.id.cmp(&b.id));
     let snap = Snapshot {
         session_id: sid.clone(),
+        agent_name,
+        control_mode,
         duration: store.project.duration(),
         project: proj_clone.clone(),
         playhead: store.playhead,
@@ -153,8 +161,40 @@ async fn cancel_session_export_cmd(
 }
 
 #[tauri::command]
-async fn get_snapshot(studio: State<'_, StudioManager>) -> Result<Snapshot, String> {
-    let (_, state) = studio.active_session().await;
+async fn set_session_control_cmd(
+    session_id: String,
+    mode: String,
+    studio: State<'_, StudioManager>,
+) -> Result<String, String> {
+    studio.set_control_mode(&session_id, &mode).await
+}
+
+#[tauri::command]
+async fn open_session_window_cmd(
+    session_id: String,
+    x: Option<f64>,
+    y: Option<f64>,
+    width: Option<f64>,
+    height: Option<f64>,
+    studio: State<'_, StudioManager>,
+) -> Result<String, String> {
+    studio
+        .open_session_window(&session_id, x, y, width, height)
+        .await
+}
+
+#[tauri::command]
+async fn get_snapshot(
+    session_id: Option<String>,
+    studio: State<'_, StudioManager>,
+) -> Result<Snapshot, String> {
+    let state = match session_id {
+        Some(ref sid) if !sid.trim().is_empty() => studio
+            .get_session(sid)
+            .await
+            .ok_or_else(|| format!("Session not found: {sid}"))?,
+        _ => studio.active_session().await.1,
+    };
     Ok(make_snapshot(&state).await)
 }
 
@@ -968,7 +1008,7 @@ fn _keep_types(_c: Clip, _t: Track, _m: Marker) {}
 fn write_port_file(port_file: &str, actual_port: u16, headless: bool) {
     let info = json!({
         "ok": true,
-        "version": "0.7.0",
+        "version": "0.8.0",
         "pid": std::process::id(),
         "port": actual_port,
         "headless": headless,
@@ -1105,6 +1145,8 @@ pub fn run() {
             switch_session_cmd,
             close_session_cmd,
             cancel_session_export_cmd,
+            set_session_control_cmd,
+            open_session_window_cmd,
             get_snapshot,
             import_media_files,
             add_clip_cmd,

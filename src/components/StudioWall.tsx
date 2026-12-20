@@ -3,6 +3,7 @@ import {
   ArrowUpRight,
   Check,
   Copy,
+  ExternalLink,
   Film,
   FolderOpen,
   Plus,
@@ -16,6 +17,7 @@ interface StudioWallProps {
   overview: StudioOverview;
   mediaBaseUrl: string;
   onInspectSession: (sessionId: string) => void;
+  onPopOutSession: (sessionId: string) => void;
   onCreateSession: () => void;
   onCloseSession: (sessionId: string) => void;
   onCancelSessionExport: (sessionId: string, jobId: string) => void;
@@ -27,6 +29,7 @@ export const StudioWall: React.FC<StudioWallProps> = ({
   overview,
   mediaBaseUrl,
   onInspectSession,
+  onPopOutSession,
   onCreateSession,
   onCloseSession,
   onCancelSessionExport,
@@ -155,15 +158,28 @@ export const StudioWall: React.FC<StudioWallProps> = ({
                     {s.title}
                   </span>
                   <span className="studio-agent-chip">{s.agentName}</span>
+                  {s.controlMode === "human" && (
+                    <span className="studio-human-chip">{t.badgeHumanControl}</span>
+                  )}
                 </div>
-                <button
-                  className="btn-icon"
-                  style={{ width: 22, height: 22 }}
-                  title={t.closeSessionTitle}
-                  onClick={() => onCloseSession(s.id)}
-                >
-                  <X size={12} />
-                </button>
+                <div style={{ display: "inline-flex", alignItems: "center", gap: 2 }}>
+                  <button
+                    className="btn-icon"
+                    style={{ width: 22, height: 22 }}
+                    title={t.popOutTitle}
+                    onClick={() => onPopOutSession(s.id)}
+                  >
+                    <ExternalLink size={11.5} />
+                  </button>
+                  <button
+                    className="btn-icon"
+                    style={{ width: 22, height: 22 }}
+                    title={t.closeSessionTitle}
+                    onClick={() => onCloseSession(s.id)}
+                  >
+                    <X size={12} />
+                  </button>
+                </div>
               </div>
 
               {/* 16:9 Live Preview Viewport */}
@@ -283,8 +299,17 @@ export const StudioWall: React.FC<StudioWallProps> = ({
                   <span>{copiedId === s.id ? t.copiedShort : t.copySessionMcp}</span>
                 </button>
                 <button
+                  className="btn"
+                  style={{ padding: "5px 9px", fontSize: 11 }}
+                  onClick={() => onPopOutSession(s.id)}
+                  title={t.popOutTitle}
+                >
+                  <ExternalLink size={11.5} />
+                  <span>{t.popOutWindow}</span>
+                </button>
+                <button
                   className="btn btn-primary"
-                  style={{ flex: 1, justifyContent: "center", padding: "5px 8px", fontSize: 11 }}
+                  style={{ flex: 0.9, justifyContent: "center", padding: "5px 8px", fontSize: 11 }}
                   onClick={() => onInspectSession(s.id)}
                 >
                   <span>{t.inspectSession}</span>

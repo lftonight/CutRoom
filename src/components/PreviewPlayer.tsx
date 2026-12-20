@@ -479,13 +479,8 @@ export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
           onClick={handleStageClick}
           style={{
             aspectRatio: `${project.width} / ${project.height}`,
-            width:
-              aspectRatio >= 1
-                ? "min(100%, calc((100vh - 488px) * 1.77))"
-                : "auto",
-            height: aspectRatio >= 1 ? "auto" : "100%",
-            maxWidth: "100%",
-            maxHeight: "100%",
+            width: `min(100cqw, calc(100cqh * ${aspectRatio.toFixed(4)}))`,
+            height: `min(100cqh, calc(100cqw / ${aspectRatio.toFixed(4)}))`,
             cursor: pickingFocus ? "crosshair" : "default",
           }}
         >

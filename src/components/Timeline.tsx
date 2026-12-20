@@ -420,7 +420,7 @@ export const Timeline: React.FC<TimelineProps> = ({
   };
 
   return (
-    <div className="timeline-dock" style={{ height: 310 }} onWheel={handleWheel}>
+    <div className="timeline-dock" onWheel={handleWheel}>
       <div className="timeline-toolbar">
         <div style={{ display: "flex", alignItems: "center", gap: 2 }}>
           <button className="btn-ghost" title={t.splitTitle} onClick={onSplitAtPlayhead}>
@@ -485,7 +485,7 @@ export const Timeline: React.FC<TimelineProps> = ({
         </div>
 
         <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-          <span style={{ fontSize: 10.5, color: "var(--text-muted)", marginRight: 4 }}>
+          <span className="timeline-shortcuts-hint" style={{ fontSize: 10.5, color: "var(--text-muted)", marginRight: 4 }}>
             {t.shortcutsHint}
           </span>
           <button
