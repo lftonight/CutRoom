@@ -1475,6 +1475,8 @@ export const Inspector: React.FC<InspectorProps> = ({
                   { label: t.preset1080p, w: 1920, h: 1080 },
                   { label: t.preset4k, w: 3840, h: 2160 },
                   { label: t.preset916, w: 1080, h: 1920 },
+                  { label: t.shapePortrait34, w: 1080, h: 1440 },
+                  { label: t.shapeClassic43, w: 1440, h: 1080 },
                   { label: t.preset11, w: 1080, h: 1080 },
                 ].map((p) => (
                   <button

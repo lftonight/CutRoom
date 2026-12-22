@@ -24,16 +24,18 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   onOpenInExplorer,
 }) => {
   const { t } = useI18n();
-  const [shape, setShape] = useState<ExportRequest["shape"]>("original");
-  const [height, setHeight] = useState<number>(project.height || 1080);
+  const native34 = project.width > 0 && project.width * 4 === project.height * 3;
+  const [shape, setShape] = useState<ExportRequest["shape"]>(native34 ? "portrait34" : "original");
+  // The 3:4 preset takes a short edge. Original size takes the canvas height.
+  const [height, setHeight] = useState<number>(native34 ? project.width : project.height || 1080);
   const [format, setFormat] = useState<NonNullable<ExportRequest["format"]>>("mp4");
   const [codec, setCodec] = useState<ExportRequest["codec"]>(
     runtime.nvencH264 ? "h264_nvenc" : "libx264"
   );
   const [quality, setQuality] = useState<ExportRequest["quality"]>("high");
-  const [loudness, setLoudness] = useState<string>("-14");
+  const [loudness, setLoudness] = useState<string>(project.beats?.length ? "off" : "-14");
   const [rangeOnly, setRangeOnly] = useState<boolean>(false);
-  const [burnCaptions, setBurnCaptions] = useState<boolean>(true);
+  const [burnCaptions, setBurnCaptions] = useState<boolean>(!project.captionsHidden);
   const [submitting, setSubmitting] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -145,7 +147,12 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 <button
                   key={o.v}
                   className={`look-chip ${shape === o.v ? "active" : ""}`}
-                  onClick={() => setShape(o.v)}
+                  aria-pressed={shape === o.v}
+                  onClick={() => {
+                    if (native34 && shape === "original" && o.v === "portrait34") setHeight(project.width);
+                    if (native34 && shape === "portrait34" && o.v === "original") setHeight(project.height);
+                    setShape(o.v);
+                  }}
                   disabled={isRunning}
                 >
                   {o.l}
@@ -157,16 +164,19 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           <div className="field">
             <div className="field-row">
               <span>{t.resolution}</span>
+              {shape === "portrait34" && <span className="tabular">{height} × {2 * Math.round(height * 2 / 3)}</span>}
             </div>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 6 }}>
               {[720, 1080, 1440, 2160].map((h) => (
                 <button
                   key={h}
                   className={`look-chip ${height === h ? "active" : ""}`}
+                  aria-pressed={height === h}
                   onClick={() => setHeight(h)}
                   disabled={isRunning}
                 >
-                  {h === 2160 ? "4K 2160p" : h === 1440 ? "2K 1440p" : `${h}p`}
+                  {shape === "portrait34" ? `${h} × ${2 * Math.round(h * 2 / 3)}` :
+                      h === 2160 ? "4K 2160p" : h === 1440 ? "2K 1440p" : `${h}p`}
                 </button>
               ))}
             </div>
@@ -376,10 +386,11 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 >
                   <span style={{ display: "inline-flex", alignItems: "center", gap: 5, overflow: "hidden", textOverflow: "ellipsis" }}>
                     <CheckCircle2 size={14} />
-                    {activeJob.outputPath}
+                    <span title={activeJob.outputPath} style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{activeJob.outputPath}</span>
                   </span>
                   <button
                     className="btn"
+                    style={{ flexShrink: 0, whiteSpace: "nowrap" }}
                     onClick={() => onOpenInExplorer(activeJob.outputPath)}
                   >
                     <FolderOpen size={13} /> {t.openLocation}

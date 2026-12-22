@@ -119,7 +119,9 @@ impl Cache {
         let executable = fs::metadata(ff).ok().map(|m| (m.len(), m.modified().ok()));
         let mut seed = Sha256::new();
         seed.update(serde_json::to_vec(&(
-            PIPELINE,
+            if (s.width, s.height) != (1920, 1080) && s.overlays.iter().any(|l| l.kind == "waves") {
+                "motion-v3/ribbon-space/rgba8-srgb-straight/h264-v1"
+            } else { PIPELINE },
             executable,
             s.width,
             s.height,

@@ -788,7 +788,7 @@ select:focus {
 /* Interactive 3-Wheel Color Grader (Editroom / DaVinci signature) */
 .color-wheels-row {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 76px), 1fr));
   gap: 8px;
   margin: 6px 0 12px;
 }

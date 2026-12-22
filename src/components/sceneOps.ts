@@ -1,4 +1,4 @@
-import type { GraphicLayer, MotionScene, RingKey } from "../types";
+import type { GraphicLayer, MotionScene, Project, RingKey } from "../types";
 
 export type Geometry = "x" | "y" | "rx";
 export type Scope = "one" | "smooth" | "all";
@@ -32,6 +32,32 @@ export function adjustKeys(
     }
   }
   return ops;
+}
+
+// Reuse only PNGs with an existing motion-layer fingerprint. Rust verifies the
+// actual bytes on preview and commit. Growth coordinates use source pixels.
+export function motionImages(project: Project, layer: GraphicLayer) {
+  const current = project.assets.find(a => a.id === layer.assetId);
+  const hashes = new Map<string, string>();
+  for (const scene of project.motionScenes?.scenes ?? []) {
+    for (const l of scene.overlays ?? []) {
+      if (l.type === "image" && l.assetId && l.hash && /^[0-9a-f]{64}$/.test(l.hash)) {
+        hashes.set(l.assetId, l.hash);
+      }
+    }
+  }
+  const choices = project.assets.flatMap(a => {
+    const hash = hashes.get(a.id);
+    if (!hash || a.kind !== "image" || a.id === layer.assetId ||
+        !/\.png$/i.test(a.path) || a.width <= 0 || a.height <= 0) return [];
+    const exact = a.width === current?.width && a.height === current?.height;
+    if (layer.growth && !exact) return [];
+    const sameAspect = !!current && a.width * current.height === a.height * current.width;
+    return [{ asset: a, hash, exact, sameAspect }];
+  });
+  choices.sort((a, b) => Number(b.exact) - Number(a.exact) ||
+    Number(b.sameAspect) - Number(a.sameAspect) || a.asset.name.localeCompare(b.asset.name));
+  return { current, choices };
 }
 
 export function editGraphic(layer: GraphicLayer, index: number, edits: GraphicEdits): Operation[] {

@@ -1,10 +1,10 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowDown, ArrowUp, Link2, Plus } from "lucide-react";
 import { useI18n } from "../i18n";
 import type { Dict } from "../i18n";
 import type { Clip, GraphicLayer, MotionScene, Project, Snapshot } from "../types";
 import { inspect, motionError, run, useMotionWork, type Revision } from "./MotionWork";
-import { adjustKeys, editGraphic, freeFrame, type Operation, type Geometry, type Scope, type GraphicEdits } from "./sceneOps";
+import { adjustKeys, editGraphic, freeFrame, motionImages, type Operation, type Geometry, type Scope, type GraphicEdits } from "./sceneOps";
 
 interface Preview extends Revision {
   beforePng: string;
@@ -373,6 +373,47 @@ function KeyFields(props: FormProps) {
   );
 }
 
+function ImageSource({ project, layer, pending, choose }: {
+  project: Project;
+  layer: GraphicLayer;
+  pending: GraphicLayer;
+  choose: (source?: { assetId: string; hash: string }) => void;
+}) {
+  const cn = useI18n().lang === "zh";
+  const hintId = useId();
+  const { current, choices } = useMemo(() => motionImages(project, layer), [project, layer]);
+  const picked = choices.find(c => c.asset.id === pending.assetId);
+  const describe = (a: Project["assets"][number]) => a.name + " · " + a.width + " × " + a.height;
+  const hint = !choices.length
+    ? layer.growth
+      ? (cn ? "没有其他同尺寸的动效 PNG。生长起点使用原图坐标。" : "No other PNG of this size. Growth uses source pixel coordinates.")
+      : (cn ? "项目动效中没有其他可选 PNG。" : "No other PNG in this project's motion scenes.")
+    : pending.visible === false
+      ? (cn ? "先显示本层，才能看到替换效果。" : "Show this layer to preview the replacement.")
+    : layer.growth
+      ? (cn ? "仅列出同尺寸 PNG。请预览并核对生长起点。" : "Same-size PNGs only. Check the growth origin in preview.")
+    : picked && !picked.sameAspect
+      ? (cn ? "宽高比不同，图片高度会改变。请核对裁切和标注。" : "Aspect ratio differs. Check the new height, crop and labels.")
+    : "";
+  return (
+    <div className="scene-wide">
+      <label>
+        {cn ? "替换图片" : "Replace image"}
+        <select data-scene="assetId" value={picked?.asset.id ?? ""} disabled={!choices.length}
+          aria-describedby={hint ? hintId : undefined} style={{ textOverflow: "ellipsis", width: "100%" }}
+          onChange={e => {
+            const next = choices.find(c => c.asset.id === e.currentTarget.value);
+            choose(next && { assetId: next.asset.id, hash: next.hash });
+          }}>
+          <option value="">{cn ? "当前 · " : "Current · "}{current ? describe(current) : layer.id}</option>
+          {choices.map(({ asset }) => <option key={asset.id} value={asset.id}>{describe(asset)}</option>)}
+        </select>
+      </label>
+      <div id={hintId} role="status">{hint}</div>
+    </div>
+  );
+}
+
 function GraphicFields(props: FormProps & { layer: GraphicLayer }) {
   const { t, lang } = useI18n();
   const cn = lang === "zh";
@@ -386,6 +427,7 @@ function GraphicFields(props: FormProps & { layer: GraphicLayer }) {
   // For timing edits compare inside the interval whose visibility changes.
   const firstChange = pending.start !== layer.start ? Math.max(pending.start, layer.start) - 1
     : pending.end !== layer.end ? Math.min(pending.end, layer.end)
+    : pending.assetId !== layer.assetId ? Math.floor((pending.start + pending.end - 1) / 2)
     : pending.growth?.frames !== layer.growth?.frames ? pending.start + Math.floor((pending.growth?.frames ?? 2) / 2)
     : focusFrame(scene, pending);
   const frame = Math.min(scene.durationFrames - 1, Math.max(0, Number.isFinite(firstChange) ? firstChange : layer.start));
@@ -425,6 +467,13 @@ function GraphicFields(props: FormProps & { layer: GraphicLayer }) {
   return (
     <EditForm {...props} ops={ops} dirty={dirty} frame={frame} reset={() => setEdits({})}>
       <div className="scene-values">
+        {layer.type === "image" && (
+          <ImageSource project={props.project} layer={layer} pending={pending}
+            choose={source => setEdits(previous => {
+              const { assetId, hash, ...rest } = previous;
+              return { ...rest, ...source };
+            })} />
+        )}
         {layer.type === "text" && (
           <>
             <label className="scene-wide">
