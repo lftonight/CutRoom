@@ -1,45 +1,37 @@
-import { useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
-import { Plus } from "lucide-react";
+import { useRef, useState, type ReactNode } from "react";
+import { ArrowDown, ArrowUp, Link2, Plus } from "lucide-react";
 import { useI18n } from "../i18n";
-import type { Clip, MotionScene, Project, RingKey, Snapshot } from "../types";
-
-interface Revision {
-  projectId: string;
-  projectRev: number;
-}
+import type { Dict } from "../i18n";
+import type { Clip, GraphicLayer, MotionScene, Project, Snapshot } from "../types";
+import { inspect, motionError, run, useMotionWork, type Revision } from "./MotionWork";
+import { adjustKeys, editGraphic, freeFrame, type Operation, type Geometry, type Scope, type GraphicEdits } from "./sceneOps";
 
 interface Preview extends Revision {
   beforePng: string;
   afterPng: string;
   localFrames: [number, number][];
+  dirtyChunks?: number[];
+  diff?: unknown[];
 }
 
 interface Commit {
   snapshot: Snapshot;
   clipId: string;
   projectRev: number;
+  cache?: { hits: number; misses: number };
 }
 
 interface Props {
   project: Project;
   sessionId: string;
+  onLocate: (time: number) => void;
   onCommit: (result: Commit, time: number, isNew: boolean) => void;
-}
-
-function run<T>(sessionId: string, action: string, args: Record<string, unknown>) {
-  return invoke<T>("motion_action", { sessionId, action, args });
-}
-
-async function inspect(sessionId: string, project: Project) {
-  const state = await run<Revision>(sessionId, "scene_inspect", {});
-  if (state.projectId !== project.id) throw new Error("REV_CONFLICT");
-  return state;
 }
 
 export function AddMotionScene({ project, sessionId, onCommit, playhead }: Props & { playhead: number }) {
   const { t } = useI18n();
-  const [busy, setBusy] = useState(false);
+  const work = useMotionWork(sessionId, project.id);
+  const [busy, setBusy] = useState<"ring" | "vibe" | null>(null);
   const [error, setError] = useState("");
   const frame = Math.round(playhead * project.fps);
   const time = frame / project.fps;
@@ -47,42 +39,46 @@ export function AddMotionScene({ project, sessionId, onCommit, playhead }: Props
     tr.kind === "video" && !tr.locked && !tr.hidden &&
     !project.clips.some(c => c.trackId === tr.id && c.start < time + 4 - 1e-6 && c.start + c.duration > time + 1e-6)
   );
-  const blocked = project.fps !== 30 ? t.sceneFps : !track ? t.sceneNoTrack : "";
+  const blocked = project.width !== 1920 || project.height !== 1080
+    ? t.sceneResolution : project.fps !== 30 ? t.sceneFps : !track ? t.sceneNoTrack : "";
 
-  async function insert() {
+  async function insert(template: "ring" | "vibe") {
     if (!track || busy || blocked) return;
-    setBusy(true);
+    setBusy(template);
     setError("");
     try {
-      const state = await inspect(sessionId, project);
-      const result = await run<Commit>(sessionId, "scene_create", {
+      const state = await inspect(sessionId, project.id);
+      const result = await work.submit<Commit>("scene_create", {
         project_id: state.projectId,
         expected_rev: state.projectRev,
-        request_id: crypto.randomUUID(),
+        ...(template === "vibe" ? { template } : {}),
         track_id: track.id,
         start_frame: frame,
       });
       onCommit(result, time, true);
     } catch (e) {
-      setError(String(e).includes("REV_CONFLICT") ? t.sceneConflict : String(e));
+      setError(motionError(e, t));
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   }
 
   return (
     <div className="scene-add">
-      <button
-        className="btn"
-        title={blocked || t.sceneAddHint(track?.name ?? "")}
-        disabled={busy || !!blocked}
-        onClick={insert}
-        data-agent-target="scene-create"
-      >
-        <Plus size={13} aria-hidden />
-        {busy ? t.sceneAdding : t.sceneAdd}
-        <span>{track ? track.name + " · " : ""}4s</span>
-      </button>
+      {(["ring", "vibe"] as const).map(template => (
+        <button
+          key={template} className="btn"
+          title={blocked || t.sceneAddHint(track?.name ?? "")}
+          disabled={!!busy || !!blocked}
+          onClick={() => insert(template)}
+          data-agent-target={template === "ring" ? "scene-create" : "scene-create-vibe"}
+        >
+          <Plus size={13} aria-hidden />
+          {busy === template ? t.sceneAdding : template === "ring" ? t.sceneAdd : t.sceneVibe}
+          <span>{track ? track.name + " · " : ""}4s</span>
+        </button>
+      ))}
+      {busy && work.status(true)}
       {error && <p role="alert">{error}</p>}
     </div>
   );
@@ -101,163 +97,368 @@ export function SceneInspector({ clip, ...props }: Props & { clip: Clip }) {
         !(k.rx > 0 && k.ry > 0) || !Number.isInteger(k.frame))) {
     return <p role="status">{t.sceneReadOnly}</p>;
   }
-  return <SceneFields key={clip.id + scene.id} {...props} clip={clip} scene={scene} />;
+  if (scene.overlays && (!Array.isArray(scene.overlays) || scene.overlays.some(l =>
+    !l?.id || !Object.hasOwn(t.sceneKinds, l.type)))) return <p role="status">{t.sceneReadOnly}</p>;
+  return <ScenePanel key={clip.id + scene.id} {...props} clip={clip} scene={scene} />;
 }
 
-type Field = "x" | "y" | "rx";
+type PanelProps = Props & { clip: Clip; scene: MotionScene };
+function timelineTime({ scene, clip, project }: Pick<PanelProps, "scene" | "clip" | "project">, frame: number) {
+  const local = frame * scene.fps.den / scene.fps.num - clip.sourceStart;
+  return Math.max(clip.start, Math.min(clip.start + clip.duration - 1 / project.fps,
+    clip.start + local / (clip.speed || 1)));
+}
+function focusFrame(scene: MotionScene, layer?: GraphicLayer) {
+  if (!layer) {
+    const keys = scene.layers[0].keys;
+    return (keys.find(k => k.frame === 90) ?? keys[keys.length - 1]).frame;
+  }
+  const start = layer.start ?? 0;
+  const end = layer.end ?? scene.durationFrames;
+  return start <= 90 && end > 90 ? 90 : Math.floor((start + end - 1) / 2);
+}
+type FormProps = PanelProps & {
+  busy: "preview" | "render" | null;
+  setBusy: (state: "preview" | "render" | null) => void;
+  work: ReturnType<typeof useMotionWork>;
+};
 
-// The chosen key comes first so the before/after thumbnails always use its frame.
-function makeOps(layer: MotionScene["layers"][number], current: RingKey, field: Field, value: number, all: boolean) {
-  const keys = all ? [current, ...layer.keys.filter(k => k.id !== current.id)] : [current];
-  return keys.flatMap(k => {
-    const op = { op: "set_key_value", layer_id: layer.id, key_id: k.id };
-    if (field !== "rx") {
-      return [{ ...op, field, value: k === current ? value : k[field] + (value - current[field]) }];
-    }
-    const scale = value / current.rx;
-    return [
-      { ...op, field: "rx", value: k === current ? value : k.rx * scale },
-      { ...op, field: "ry", value: k.ry * scale },
-    ];
-  });
+function layerName(layer: GraphicLayer, t: Dict) {
+  const named = Object.hasOwn(t.sceneNames, layer.id) ? t.sceneNames[layer.id as keyof typeof t.sceneNames] : "";
+  const name = named || t.sceneKinds[layer.type];
+  const detail = layer.type === "text" ? layer.text : layer.id;
+  return name + (detail ? " · " + detail : "") + (layer.visible === false ? " (" + t.sceneHidden + ")" : "");
 }
 
-function SceneFields({ project, sessionId, clip, onCommit, scene }: Props & { clip: Clip; scene: MotionScene }) {
+function ScenePanel(props: PanelProps) {
+  const { scene, sessionId, project, clip } = props;
   const { t } = useI18n();
-  const layer = scene.layers[0];
-  const [keyId, setKeyId] = useState(() =>
-    (layer.keys.find(k => k.frame === 90) ?? layer.keys[layer.keys.length - 1]).id
+  const overlays = scene.overlays ?? [];
+  const keys = scene.layers[0].keys;
+  const offscreen = keys.every(k => k.x + k.rx < 0 || k.y + k.ry < 0 || k.x - k.rx > scene.width || k.y - k.ry > scene.height);
+  const [selected, setSelected] = useState(offscreen ? overlays.find(l => l.type === "text")?.id ?? "" : "");
+  const active = overlays.find(l => l.id === selected);
+  const [busy, setBusy] = useState<FormProps["busy"]>(null);
+  const work = useMotionWork(sessionId, project.id, clip.id);
+  const shared = { ...props, busy, setBusy, work };
+  return (
+    <section className="scene-editor" data-agent-target="scene-inspector">
+      <div className="section-title">{overlays.length ? t.sceneLayer : t.sceneTitle}</div>
+      {!!overlays.length && (
+        <select data-scene="layer" aria-label={t.sceneLayer} value={active?.id ?? ""}
+          disabled={!!busy} onChange={event => {
+            const id = event.target.value;
+            setSelected(id);
+            props.onLocate(timelineTime(props, focusFrame(scene, overlays.find(l => l.id === id))));
+          }}>
+          <option value="">{t.scenePath}</option>
+          {overlays.slice().reverse().map(l => <option value={l.id} key={l.id}>{layerName(l, t)}</option>)}
+        </select>
+      )}
+      {active
+        ? <GraphicFields key={active.id} {...shared} layer={active} />
+        : <KeyFields {...shared} />}
+      {work.status(!!busy)}
+    </section>
   );
-  const current = layer.keys.find(k => k.id === keyId) ?? layer.keys[layer.keys.length - 1];
-  const [field, setField] = useState<Field>("x");
-  const [all, setAll] = useState(false);
-  const limit = field === "rx" ? 128 : 256;
-  const batchAllowed = layer.keys.length <= limit;
-  const [edit, setEdit] = useState<{ base: number; value: string; preview?: Preview } | null>(null);
-  const [busy, setBusy] = useState<"preview" | "render" | null>(null);
-  const [error, setError] = useState("");
-  const locked = project.tracks.find(tr => tr.id === clip.trackId)?.locked;
-  const original = current[field];
-  const draft = edit?.base === original ? edit : null;
-  const value = draft?.value ?? String(original);
-  const preview = draft?.preview;
-  const dirty = value !== "" && Number.isFinite(Number(value)) && Number(value) !== original;
-  const keyTime = clip.start + current.frame * scene.fps.den / scene.fps.num - clip.sourceStart;
+}
 
-  function reset() {
-    setEdit(null);
+interface Plan {
+  ops: Operation[];
+  frame: number;
+  dirty: boolean;
+  warning?: string;
+  captions?: [string, string];
+  reset: () => void;
+  applied?: () => void;
+  children: ReactNode;
+}
+
+function EditForm({ project, sessionId, clip, onCommit, scene, busy, setBusy, work,
+  ops, frame, dirty, warning, captions, reset, applied, children }: FormProps & Plan) {
+  const { t } = useI18n();
+  const locked = project.tracks.find(tr => tr.id === clip.trackId)?.locked;
+  const composing = useRef(false);
+  const [error, setError] = useState("");
+  const [last, setLast] = useState<{ preview: Preview; plan: string }>();
+  const plan = JSON.stringify({ ops, frame });
+  const preview = last?.plan === plan ? last.preview : undefined;
+  const blocked = !!busy || locked || !!warning || !ops.length || (!!preview && work.warming);
+
+  function clear() {
+    setLast(undefined);
     setError("");
   }
 
-  async function change(dryRun: boolean) {
-    if (busy || locked || !dirty || (!dryRun && !preview)) return;
-    setBusy(dryRun ? "preview" : "render");
+  async function change() {
+    if (blocked) return;
+    setBusy(preview ? "render" : "preview");
     setError("");
     try {
-      // Apply exactly the revision that was previewed. A stale write must fail, never auto-rebase.
-      const state = preview ?? await inspect(sessionId, project);
+      const state = preview ?? await inspect(sessionId, project.id);
       const args = {
-        project_id: state.projectId,
-        expected_rev: state.projectRev,
-        request_id: crypto.randomUUID(),
-        clip_id: clip.id,
-        scene_id: scene.id,
-        scope: "instance",
-        dry_run: dryRun,
-        ops: makeOps(layer, current, field, Number(value), all && batchAllowed),
+        project_id: state.projectId, expected_rev: state.projectRev, clip_id: clip.id,
+        scene_id: scene.id, scope: "instance", preview_frame: frame, dry_run: !preview, ops,
       };
-      if (dryRun) {
-        const result = await run<Preview>(sessionId, "scene_patch", args);
-        setEdit({ base: original, value, preview: { ...result, ...state } });
+      if (!preview) {
+        const result = await run<Preview>(sessionId, "scene_patch", { ...args, request_id: crypto.randomUUID() });
+        if (!result.localFrames?.length && !result.diff?.length) setError(t.sceneEmpty);
+        else setLast({ preview: { ...result, projectId: state.projectId, projectRev: state.projectRev }, plan });
       } else {
-        const result = await run<Commit>(sessionId, "scene_patch", args);
+        // Commit the exact revision and operations used to generate both comparison frames.
+        const result = await work.submit<Commit>("scene_patch", args);
+        clear();
         reset();
-        onCommit(result, Math.max(clip.start, Math.min(clip.start + clip.duration - 1 / project.fps, keyTime)), false);
+        applied?.();
+        onCommit(result, timelineTime({ project, clip, scene }, frame), false);
       }
     } catch (e) {
-      setEdit({ base: original, value });
-      setError(String(e).includes("REV_CONFLICT") ? t.sceneConflict : String(e));
+      setLast(undefined);
+      setError(motionError(e, t));
     } finally {
       setBusy(null);
     }
   }
 
   return (
-    <form
-      className="scene-fields"
-      data-agent-target="scene-inspector"
-      onSubmit={ev => { ev.preventDefault(); void change(!preview); }}
-      onKeyDown={ev => { if (!busy && ev.key === "Escape") reset(); }}
-      aria-busy={!!busy}
-    >
-      <div className="section-title">{t.sceneTitle}</div>
-      <div className="scene-values">
-        <label>
-          {t.sceneKey}
-          <select disabled={!!busy} value={current.id} onChange={ev => { reset(); setKeyId(ev.target.value); }}>
-            {layer.keys.map(k => <option key={k.id} value={k.id}>{k.frame}</option>)}
-          </select>
-        </label>
-        <label>
-          {t.sceneField}
-          <select
-            disabled={!!busy}
-            value={field}
-            onChange={ev => { reset(); setAll(false); setField(ev.target.value as Field); }}
-          >
-            <option value="x">{t.scenePositionX}</option>
-            <option value="y">{t.scenePositionY}</option>
-            <option value="rx">{t.sceneRadius}</option>
-          </select>
-        </label>
-        <label>
-          {field === "x" ? t.scenePosition : field === "y" ? t.sceneYValue : t.sceneRadiusValue}
-          <input
-            className="tabular"
-            type="number"
-            min={field === "rx" ? Number.MIN_VALUE : -65536}
-            max={65536}
-            step="any"
-            disabled={!!busy || locked}
-            value={value}
-            onChange={ev => { setError(""); setEdit({ base: original, value: ev.target.value }); }}
-          />
-        </label>
-        <label className="scene-all" title={batchAllowed ? "" : t.sceneLimit(limit)}>
-          <input
-            type="checkbox"
-            disabled={!batchAllowed || !!busy || locked}
-            checked={all && batchAllowed}
-            onChange={ev => {
-              setAll(ev.target.checked);
-              setError("");
-              setEdit(draft ? { base: original, value } : null);
-            }}
-          />
-          {field === "rx" ? t.sceneScaleAll : t.sceneMoveAll}
-        </label>
-      </div>
+    <form className="scene-fields" aria-busy={!!busy}
+      onCompositionStart={() => { composing.current = true; }}
+      onCompositionEnd={() => { composing.current = false; }}
+      onSubmit={ev => { ev.preventDefault(); if (!composing.current) void change(); }}
+      onChange={clear}
+      onKeyDown={ev => {
+        if (ev.nativeEvent.isComposing || ev.keyCode === 229) {
+          ev.stopPropagation();
+          return;
+        }
+        if (ev.key === "Escape" && !busy) { ev.stopPropagation(); clear(); reset(); }
+        // Let native controls handle Space and arrows without triggering timeline shortcuts.
+        if ((ev.target as HTMLElement).tagName === "BUTTON") ev.stopPropagation();
+      }}>
+      <fieldset disabled={!!busy || locked}>{children}</fieldset>
       {preview && (
         <div aria-live="polite">
           <div className="scene-comparison">
             {[preview.beforePng, preview.afterPng].map((png, i) => (
               <figure key={i}>
                 <img src={`data:image/png;base64,${png}`} alt="" />
-                <figcaption>{i ? t.sceneAfter : t.sceneBefore} · {Number(Number(i ? value : original).toFixed(2))} px</figcaption>
+                <figcaption>{i ? t.sceneAfter : t.sceneBefore}{captions && " · " + captions[i]}</figcaption>
               </figure>
             ))}
           </div>
-          {t.sceneChanged(preview.localFrames.map(([a, b]) => a + "–" + (b - 1)).join(", "))}
+          {preview.localFrames.length
+            ? t.sceneChanged(preview.localFrames.map(([a, b]) => b === a + 1 ? String(a) : a + "–" + (b - 1)).join(", "))
+            : t.sceneDataOnly}
+          {preview.dirtyChunks && " · " + t.sceneChunks(preview.dirtyChunks.length)}
         </div>
       )}
       <div className="scene-actions">
-        <button type="button" className="btn-ghost" disabled={!edit || !!busy} onClick={reset}>{t.reset}</button>
-        <button className="btn btn-primary" type="submit" disabled={!!busy || !dirty || locked}>
+        <button type="button" className="btn-ghost" disabled={!dirty || !!busy} onClick={() => { clear(); reset(); }}>{t.reset}</button>
+        <button className="btn btn-primary" type="submit" disabled={blocked}>
           {busy === "render" ? t.sceneApplying : busy === "preview" ? t.scenePreviewing : preview ? t.sceneApply : t.scenePreview}
         </button>
       </div>
       {locked && <p role="status">{t.sceneLocked}</p>}
-      {error && <p role="alert">{error}</p>}
+      {(warning || error) && <p role="alert">{warning || error}</p>}
     </form>
+  );
+}
+
+type Field = Geometry | "frame" | "add" | "delete";
+
+function KeyFields(props: FormProps) {
+  const { t } = useI18n();
+  const { scene } = props;
+  const layer = scene.layers[0];
+  const { keys } = layer;
+  const [keyId, setKeyId] = useState(() => (keys.find(k => k.frame === 90) ?? keys[keys.length - 1]).id);
+  const current = keys.find(k => k.id === keyId) ?? keys[keys.length - 1];
+  const [field, setField] = useState<Field>("x");
+  const [scope, setScope] = useState<Scope>(keys.length > 40 ? "smooth" : "one");
+  const [spread, setSpread] = useState(() => String(Math.min(16, scene.durationFrames)));
+  const [input, setInput] = useState<string | null>(null);
+  const [pendingId, setPendingId] = useState(() => crypto.randomUUID());
+  const nextFree = freeFrame(keys, current.frame, scene.durationFrames);
+  const frameEvent = field === "frame" || field === "add" || field === "delete";
+  const initial = field === "add" ? nextFree : field === "delete" ? current.frame : current[field];
+  const value = input ?? (initial === null ? "" : String(Number(initial.toFixed(3))));
+  const n = input === null && initial !== null ? initial : Number(value);
+  const valid = value !== "" && Number.isFinite(n);
+  const frame = valid && frameEvent ? n : current.frame;
+  let ops: Operation[] = [];
+  let warning = "";
+  let captions: [string, string] | undefined;
+  const keyRef = { layer_id: layer.id, key_id: current.id };
+  if (field === "delete") {
+    if (current.frame !== 0) ops = [{ op: "delete_key", ...keyRef }];
+  } else if (field === "add" || field === "frame") {
+    if (valid && (field === "add" || (current.frame !== 0 && n !== current.frame))) {
+      if (keys.some(k => k.frame === n)) warning = t.sceneTaken;
+      else if (Number.isInteger(n) && n > 0 && n < scene.durationFrames) {
+        ops = field === "add"
+          ? [{ op: "add_key", layer_id: layer.id, key: { id: pendingId, frame: n } }]
+          : [{ op: "set_key_value", ...keyRef, field: "frame", value: n }];
+      }
+    }
+  } else if (valid && (scope !== "smooth" || Number(spread) >= 1)) {
+    ops = adjustKeys(layer, current, field, n, scope, Number(spread));
+    if (ops.length > 256) warning = t.sceneDryLimit;
+    captions = [Number(current[field].toFixed(2)) + " px", Number(n.toFixed(2)) + " px"];
+  }
+
+  function reset() {
+    setInput(null);
+    if (frameEvent) setField("x");
+  }
+
+  return (
+    <EditForm {...props} frame={frame} ops={ops} warning={warning} dirty={input !== null || frameEvent}
+      captions={captions} reset={reset} applied={() => {
+        if (field === "add") { setKeyId(pendingId); setPendingId(crypto.randomUUID()); }
+        if (field === "delete") setKeyId(keys[Math.max(0, keys.indexOf(current) - 1)].id);
+      }}>
+      <div className="scene-values">
+        <label>
+          {t.sceneKey}
+          <select data-scene="key" value={current.id} onChange={ev => {
+            reset();
+            const key = keys.find(k => k.id === ev.target.value);
+            if (key) { setKeyId(key.id); props.onLocate(timelineTime(props, key.frame)); }
+          }}>
+            {keys.map(k => <option key={k.id} value={k.id}>{k.frame}</option>)}
+          </select>
+        </label>
+        <label>
+          {t.sceneField}
+          <select data-scene="field" value={field} onChange={ev => { setInput(null); setField(ev.target.value as Field); }}>
+            <option value="x">{t.scenePositionX}</option>
+            <option value="y">{t.scenePositionY}</option>
+            <option value="rx">{t.sceneRadius}</option>
+            <option value="add" disabled={nextFree === null}>{t.sceneAddKey}</option>
+            <option value="frame" disabled={!current.frame || nextFree === null}>{t.sceneRetime}</option>
+            <option value="delete" disabled={!current.frame}>{t.sceneDelete}</option>
+          </select>
+        </label>
+        {field !== "delete" && (
+          <label className={frameEvent ? "scene-wide" : ""}>
+            {field === "x" ? t.scenePosition : field === "y" ? t.sceneYValue : field === "rx" ? t.sceneRadiusValue : t.sceneTargetFrame}
+            <input className="tabular" data-scene="value" type="number" required
+              min={frameEvent ? 1 : field === "rx" ? 0.001 : -65536}
+              max={frameEvent ? scene.durationFrames - 1 : 65536}
+              step={frameEvent ? 1 : "any"}
+              value={value} onChange={ev => setInput(ev.target.value)} />
+          </label>
+        )}
+        {!frameEvent && (
+          <label>
+            {t.sceneRange}
+            <select data-scene="scope" value={scope} onChange={ev => setScope(ev.target.value as Scope)}>
+              <option value="one">{t.sceneOne}</option>
+              <option value="smooth">{t.sceneSmooth}</option>
+              <option value="all">{field === "rx" ? t.sceneScaleAll : t.sceneMoveAll}</option>
+            </select>
+          </label>
+        )}
+        {!frameEvent && scope === "smooth" && (
+          <label className="scene-wide scene-spread">
+            {t.sceneSpread}
+            <input type="number" min={1} max={scene.durationFrames} step={1} required data-scene="spread"
+              value={spread} onChange={ev => setSpread(ev.target.value)} />
+          </label>
+        )}
+      </div>
+      {!warning && !frameEvent && ops.length > 0 && scope !== "one" &&
+        <span role="status">{t.sceneCount(ops.length / (field === "rx" ? 2 : 1))}</span>}
+    </EditForm>
+  );
+}
+
+function GraphicFields(props: FormProps & { layer: GraphicLayer }) {
+  const { t } = useI18n();
+  const { scene, layer } = props;
+  const overlays = scene.overlays ?? [];
+  const index = overlays.indexOf(layer);
+  const [edits, setEdits] = useState<GraphicEdits>({});
+  const pending = { ...layer, ...edits };
+  const order = edits.index ?? index;
+  const ops = editGraphic(layer, index, edits);
+  const frame = focusFrame(scene, layer);
+  const dirty = Object.keys(edits).length > 0;
+
+  function number(field: "x" | "y" | "amplitude" | "glow" | "size" | "scale", label: string,
+    fallback: number, min: number, max: number) {
+    return (
+      <label>
+        {label}
+        <input data-scene={field} className="tabular" type="number" min={min} max={max} step="any" required
+          value={Number.isNaN(pending[field]) ? "" : pending[field] ?? fallback}
+          onChange={ev => setEdits({ ...edits, [field]: ev.currentTarget.valueAsNumber })} />
+      </label>
+    );
+  }
+
+  function color(field: "color" | "color2", label: string, fallback: string) {
+    const value = pending[field] ?? fallback;
+    return (
+      <label>
+        {label}
+        <span className="scene-swatch">
+          <input data-scene={field} type="color" value={value} onChange={ev => setEdits({ ...edits, [field]: ev.target.value })} />
+          <span aria-hidden>{value}</span>
+        </span>
+      </label>
+    );
+  }
+
+  return (
+    <EditForm {...props} ops={ops} dirty={dirty} frame={frame} reset={() => setEdits({})}>
+      <div className="scene-values">
+        {layer.type === "text" && (
+          <>
+            <label className="scene-wide">
+              {t.sceneText}
+              <input type="text" data-scene="text" required maxLength={120} value={pending.text ?? ""}
+                onChange={ev => setEdits({ ...edits, text: ev.target.value })} />
+            </label>
+            {number("size", t.sceneSize, 64, 8, 400)}
+            {color("color", t.sceneColor, "#ffffff")}
+          </>
+        )}
+        {layer.type === "waves" && (
+          <>
+            {layer.follow && <span className="scene-wide scene-linked"><Link2 aria-hidden size={13} />{t.sceneLinked}</span>}
+            {number("amplitude", t.sceneAmplitude, 68, 0, 240)}
+            {number("glow", t.sceneGlow, 1, 0, 3)}
+            {color("color", t.sceneFirst, "#1068ff")}
+            {color("color2", t.sceneSecond, "#ff2f1c")}
+          </>
+        )}
+        {(layer.type === "image" || layer.type === "text") && (
+          <>
+            {number("x", "X (px)", scene.width / 2, -65536, 65536)}
+            {number("y", "Y (px)", scene.height / 2, -65536, 65536)}
+          </>
+        )}
+        {layer.type === "image" && number("scale", t.sceneImageScale, 1, 0.001, 128)}
+        <div className="scene-wide scene-layer-options">
+          <label className="scene-all">
+            <input type="checkbox" data-scene="visible" checked={pending.visible !== false}
+              onChange={ev => setEdits({ ...edits, visible: ev.target.checked })} />
+            {t.sceneVisible}
+          </label>
+          <div role="group" aria-label={t.sceneOrder}>
+            <button type="button" className="btn-icon" data-scene="forward" aria-label={t.sceneUp} title={t.sceneUp}
+              disabled={order >= overlays.length - 1} onClick={() => setEdits({ ...edits, index: order + 1 })}>
+              <ArrowUp size={14} aria-hidden />
+            </button>
+            <span>{order + 1} / {overlays.length}</span>
+            <button type="button" className="btn-icon" data-scene="backward" aria-label={t.sceneDown} title={t.sceneDown}
+              disabled={order <= 0} onClick={() => setEdits({ ...edits, index: order - 1 })}>
+              <ArrowDown size={14} aria-hidden />
+            </button>
+          </div>
+        </div>
+      </div>
+    </EditForm>
   );
 }

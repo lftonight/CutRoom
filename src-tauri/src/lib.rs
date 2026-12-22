@@ -6,6 +6,7 @@ pub mod motion_scene;
 mod motion_render;
 mod motion_jobs;
 mod motion_cache;
+mod motion_graphics;
 mod motion_edit;
 pub mod session;
 pub mod sfx;

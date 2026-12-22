@@ -34,6 +34,134 @@ fn replay(s: &crate::model::EditorStore, id: &str, payload: &str) -> Result<Opti
     }
     Ok(None)
 }
+
+// Both preview paths and commit must resolve plate edits identically. A null
+// plate explicitly detaches legacy video from a self-contained scene.
+fn change_plate(s: &mut Scene, a: &Value) -> Result<bool> {
+    let Some(bg) = a.get("background_asset_id") else {
+        return Ok(false);
+    };
+    let id = if bg.is_null() {
+        None
+    } else {
+        Some(string(a, "background_asset_id")?.to_string())
+    };
+    if s.background_asset_id == id {
+        return Ok(false);
+    }
+    s.background_asset_id = id;
+    Ok(true)
+}
+
+// Compare stable IDs: removing an early key must not make every later key look edited.
+fn changes(before: &Scene, after: &Scene) -> Vec<Value> {
+    let mut out = Vec::new();
+    let new = &after.layers[0].keys;
+    let old = &before.layers[0].keys;
+    let layer = &after.layers[0].id;
+    for k in old {
+        match new.iter().find(|n| n.id == k.id) {
+            None => out
+                .push(json!({"layerId":layer,"keyId":k.id,"field":"key","before":k,"after":null})),
+            Some(n) if n != k => {
+                let (a, b) = (json!(k), json!(n));
+                for field in [
+                    "frame", "x", "y", "rx", "ry", "hole", "holeY", "rgb", "glow", "ease",
+                ] {
+                    if a[field] != b[field] {
+                        out.push(json!({"layerId":layer,"keyId":k.id,"field":field,"before":a[field],"after":b[field]}));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    for n in new.iter().filter(|n| !old.iter().any(|k| k.id == n.id)) {
+        out.push(json!({"layerId":layer,"keyId":n.id,"field":"key","before":null,"after":n}));
+    }
+    for (i, o) in before.overlays.iter().enumerate() {
+        match after
+            .overlays
+            .iter()
+            .enumerate()
+            .find(|(_, n)| n.id == o.id)
+        {
+            None => out.push(json!({"layerId":o.id,"field":"layer","before":o,"after":null})),
+            Some((j, n)) => {
+                if i != j {
+                    out.push(json!({"layerId":o.id,"field":"index","before":i,"after":j}));
+                }
+                if n != o {
+                    let (a, b) = (json!(o), json!(n));
+                    let fields: std::collections::BTreeSet<_> = [&a, &b]
+                        .into_iter()
+                        .filter_map(|v| v.as_object())
+                        .flat_map(|v| v.keys())
+                        .collect();
+                    for field in fields {
+                        if a[field] != b[field] {
+                            out.push(json!({"layerId":o.id,"field":field,"before":a[field],"after":b[field]}));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    for n in after
+        .overlays
+        .iter()
+        .filter(|n| !before.overlays.iter().any(|o| o.id == n.id))
+    {
+        out.push(json!({"layerId":n.id,"field":"layer","before":null,"after":n}));
+    }
+    if before.background_asset_id != after.background_asset_id {
+        out.push(json!({"field":"backgroundAssetId","before":before.background_asset_id,"after":after.background_asset_id}));
+    }
+    out
+}
+
+fn local_focus(a: &Value, before: &Scene, after: &Scene, range: Option<(u32, u32)>) -> Result<u32> {
+    if let Some(f) = a.get("preview_frame") {
+        return Ok(f
+            .as_u64()
+            .filter(|&n| n < after.duration_frames as u64)
+            .context("FRAME_OUT_OF_RANGE")? as u32);
+    }
+    let op = &a["ops"][0];
+    let key = op.get("key_id").unwrap_or(&op["key"]["id"]);
+    if let Some(k) = after.layers[0]
+        .keys
+        .iter()
+        .chain(&before.layers[0].keys)
+        .find(|k| key.as_str() == Some(k.id.as_str()))
+    {
+        return Ok(k.frame);
+    }
+    let (a, b) = range.filter(|(lo, hi)| lo < hi).unwrap_or((0, after.duration_frames));
+    Ok(a + (b - a) / 2)
+}
+
+// The bounding interval can span several disjoint changes. Count only chunks
+// whose evaluated samples differ; the renderer can still find older cache hits.
+fn dirty_chunks(before: &Scene, after: &Scene, range: Option<(u32, u32)>) -> Result<Vec<u32>> {
+    let mut out = Vec::new();
+    if let Some((lo, hi)) = range {
+        let size = crate::motion_cache::CHUNK_FRAMES;
+        for i in lo / size..hi.div_ceil(size) {
+            for frame in lo.max(i * size)..hi.min((i + 1) * size) {
+                if before.background_asset_id != after.background_asset_id
+                    || motion::frame_signature(before, frame)?
+                        != motion::frame_signature(after, frame)?
+                {
+                    out.push(i);
+                    break;
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
 pub async fn execute(state: &SharedState, action: &str, a: &Value, human: bool) -> Result<Value> {
     let ticket = state.motion_jobs.generation();
     if action == "scene_job" {
@@ -70,9 +198,12 @@ pub async fn execute(state: &SharedState, action: &str, a: &Value, human: bool) 
             if let Some(id) = a.get("project_id") {
                 ensure!(id == &p.id, "REV_CONFLICT");
             }
-            let mut v = json!({"projectId":p.id,"projectRev":st.project_rev,"sessionId":state.session_id,"capabilities":["ring","backgroundAssetId","instance","all_refs","isolated"]});
+            let mut v = json!({"projectId":p.id,"projectRev":st.project_rev,"sessionId":state.session_id,
+                "capabilities":["ring","backgroundAssetId","instance","all_refs","isolated","composite","scene_render","scene_job","text","waves","overlays"],
+                "templates":["ring","vibe"],"operations":["set_key_value","add_key","delete_key","set_layer","add_layer","delete_layer","move_layer"]});
             v["activeJobs"] = json!(state.motion_jobs.active());
-            v["chunkFrames"] = json!(30);
+            v["chunkFrames"] = json!(crate::motion_cache::CHUNK_FRAMES);
+            v["chunksEnabled"] = json!(crate::motion_cache::enabled());
             if a.get("clip_id").is_some() {
                 let c = clip(p, a)?;
                 v["clipId"] = json!(c.id);
@@ -136,9 +267,15 @@ pub async fn execute(state: &SharedState, action: &str, a: &Value, human: bool) 
         "scene_create" => {
             ensure!(!dry, "Use scene_patch to preview edits");
             let s = if let Some(raw) = a.get("scene") {
+                ensure!(a.get("template").is_none(), "Choose scene or template");
                 serde_json::from_value(raw.clone())?
             } else {
-                let mut s = motion::template();
+                let mut s = match a.get("template") {
+                    None => motion::template(),
+                    Some(name) if name == "ring" => motion::template(),
+                    Some(name) if name == "vibe" => crate::motion_graphics::template(),
+                    _ => bail!("Unknown scene template"),
+                };
                 s.id = Uuid::new_v4().to_string();
                 s
             };
@@ -196,23 +333,26 @@ pub async fn execute(state: &SharedState, action: &str, a: &Value, human: bool) 
             (s, id)
         }
         "scene_patch" | "scene_preview" => {
-            let c = clip(&p, a)?;
+            let c = clip(&p, a)?.clone();
             let cid = c.id.clone();
-            let original = scene(&p, c)?;
+            let original = scene(&p, &c)?;
             let mut s = original.clone();
             if action == "scene_preview" {
-                ensure!(
-                    a["mode"] == "isolated",
-                    "UNSUPPORTED_MODE: use isolated or export for composite"
-                );
+                let composite = match string(a, "mode")? {
+                    "isolated" => false,
+                    "composite" => true,
+                    _ => bail!("UNSUPPORTED_MODE"),
+                };
                 if a.get("ops").is_some() {
                     motion::apply_ops(&mut s, &a["ops"])?;
                 }
+                change_plate(&mut s, a)?;
+                render::check(&p, &s)?;
                 let frames = a["frames"]
                     .as_array()
                     .filter(|q| (1..=4).contains(&q.len()))
                     .context("Expected 1 to 4 timeline frames")?;
-                let mut images = vec![];
+                let mut samples = vec![];
                 for item in frames {
                     let n = item.as_u64().context("Invalid frame")?;
                     let time = n as f64 / p.fps - c.start;
@@ -221,8 +361,60 @@ pub async fn execute(state: &SharedState, action: &str, a: &Value, human: bool) 
                         "FRAME_OUT_OF_RANGE"
                     );
                     let local = ((c.source_start + time * c.speed) * p.fps + 1e-6).floor() as u32;
-                    images.push(json!({"frame":n,"localFrame":local,"png":render::png(&ff,&p,&s,local).await?}));
+                    samples.push((n, local));
                 }
+                let mut images = vec![];
+                if composite {
+                    // Full composition on a throwaway copy, including titles, masks,
+                    // transitions and captions. Preserve the requested frame order.
+                    let shared = p
+                        .clips
+                        .iter()
+                        .any(|other| other.id != cid && other.scene_id == c.scene_id);
+                    if shared && a["scope"] != "all_refs" && s != original {
+                        s.id = Uuid::new_v4().to_string();
+                        p.clips
+                            .iter_mut()
+                            .find(|other| other.id == cid)
+                            .context("NO_TARGET")?
+                            .scene_id = Some(s.id.clone());
+                    }
+                    motion::put_scene(&mut p, &s)?;
+                    let (runtime, fonts) = {
+                        let store = state.store.lock().await;
+                        ensure!(store.project_rev == rev, "REV_CONFLICT");
+                        (store.runtime.clone(), store.fonts.clone())
+                    };
+                    let mut selected = samples.iter().map(|(n, _)| (*n, String::new())).collect();
+                    NAMESPACE
+                        .scope(
+                            state.session_id.clone(),
+                            crate::ffmpeg::preview_composition(
+                                &ff,
+                                &p,
+                                &runtime,
+                                &fonts,
+                                &mut selected,
+                            ),
+                        )
+                        .await
+                        .map_err(|e| {
+                            let message = e.to_string();
+                            if message.starts_with("COMPOSITE_") {
+                                e
+                            } else {
+                                anyhow::anyhow!("COMPOSITE_FAILED: check fonts, media and timeline")
+                            }
+                        })?;
+                    for (n, local) in samples {
+                        images.push(json!({"frame":n,"localFrame":local,"png":selected[&n]}));
+                    }
+                } else {
+                    for (n, local) in samples {
+                        images.push(json!({"frame":n,"localFrame":local,"png":render::png(&ff,&p,&s,local).await?}));
+                    }
+                }
+                reply["mode"] = a["mode"].clone();
                 reply["frames"] = json!(images);
                 verify_preview(state, ticket, rev).await?;
                 return Ok(reply);
@@ -236,14 +428,11 @@ pub async fn execute(state: &SharedState, action: &str, a: &Value, human: bool) 
             let mut clips = vec![];
             let mut timeline = vec![];
             let mut range = motion::apply_ops(&mut s, &a["ops"])?;
-            if let Some(background) = a.get("background_asset_id") {
-                let id = background.as_str().context("Invalid background asset")?;
-                if s.background_asset_id.as_deref() != Some(id) {
-                    reply["backgroundAssetId"] = json!(id);
-                    s.background_asset_id = Some(id.to_owned());
-                    range = Some((0, s.duration_frames));
-                }
+            if change_plate(&mut s, a)? {
+                reply["backgroundAssetId"] = json!(s.background_asset_id);
+                range = Some((0, s.duration_frames));
             }
+            render::check(&p, &s)?;
             let mut shared = false;
             for r in p
                 .clips
@@ -272,30 +461,15 @@ pub async fn execute(state: &SharedState, action: &str, a: &Value, human: bool) 
             }
             reply["changedClips"] = json!(clips);
             reply["timelineFrames"] = json!(timeline);
-            reply["localFrames"] = json!(range.into_iter().collect::<Vec<_>>());
-            reply["dirtyChunks"] = json!(range
-                .map(|(lo, hi)| (lo / 30..hi.div_ceil(30)).collect::<Vec<_>>())
-                .unwrap_or_default());
+            reply["localFrames"] = json!(range
+                .filter(|(lo, hi)| lo < hi)
+                .into_iter()
+                .collect::<Vec<_>>());
+            reply["dirtyChunks"] = json!(dirty_chunks(&original, &s, range)?);
             reply["clipId"] = json!(cid);
-            let keys = &s.layers[0].keys;
-            let mut diff = Vec::new();
-            for (old, new) in original.layers[0].keys.iter().zip(keys) {
-                if old != new {
-                    let (u, v) = (json!(old), json!(new));
-                    for field in ["x", "y", "rx", "ry", "hole"] {
-                        if u[field] != v[field] {
-                            diff.push(json!({"layerId":s.layers[0].id,"keyId":old.id,"field":field,"before":u[field],"after":v[field]}));
-                        }
-                    }
-                }
-            }
-            reply["diff"] = json!(diff);
+            reply["diff"] = json!(changes(&original, &s));
             if dry {
-                let f = keys
-                    .iter()
-                    .find(|k| a["ops"][0]["key_id"] == k.id)
-                    .context("NO_TARGET: key")?
-                    .frame;
+                let f = local_focus(a, &original, &s, range)?;
                 reply["beforePng"] = json!(render::png(&ff, &p, &original, f).await?);
                 reply["afterPng"] = json!(render::png(&ff, &p, &s, f).await?);
                 reply["localFrame"] = json!(f);
@@ -432,12 +606,20 @@ pub async fn restore(state: &SharedState, p: &mut Project) -> Result<(), String>
     if p.clips.iter().any(|c| c.scene_id.is_some()) {
         // Resolve relocated project media from its own inputs directory only.
         // Never turn an arbitrary cache file into an authored source.
-        if let Some(base) = p.file_path.as_deref().and_then(|s| std::path::Path::new(s).parent()) {
+        if let Some(base) = p
+            .file_path
+            .as_deref()
+            .and_then(|s| std::path::Path::new(s).parent())
+        {
             let folder = base.join("inputs");
             for a in &mut p.assets {
-                if a.notes.as_deref() == Some("CutRoom motion proxy") { continue; }
+                if a.notes.as_deref() == Some("CutRoom motion proxy") {
+                    continue;
+                }
                 let path = std::path::Path::new(&a.path);
-                if path.is_file() || !path.parent().is_some_and(|v| v.ends_with("inputs")) { continue; }
+                if path.is_file() || !path.parent().is_some_and(|v| v.ends_with("inputs")) {
+                    continue;
+                }
                 if let Some(name) = path.file_name() {
                     let candidate = folder.join(name);
                     if candidate.is_file() {

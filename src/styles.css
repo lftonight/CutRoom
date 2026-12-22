@@ -325,27 +325,71 @@ button:disabled {
   padding: 10px 12px;
 }
 
-.scene-add { margin-bottom: 10px; }
+.scene-add { display: grid; margin-bottom: 10px; gap: 5px; }
 .scene-add .btn { width: 100%; min-height: 28px; text-align: left; }
+.scene-add .btn svg { flex-shrink: 0; }
 .scene-add .btn span {
   margin-left: auto; color: var(--text-secondary); white-space: nowrap;
   overflow: hidden; text-overflow: ellipsis; max-width: 45%;
 }
-.scene-fields {
+.scene-editor {
   margin-top: 10px;
   border-top: 1px solid var(--border);
   padding-top: 10px;
   font-size: 11.5px;
   color: var(--text-secondary);
 }
-.scene-fields .section-title { color: var(--text-primary); font-size: 11px; }
+.scene-editor .section-title { color: var(--text-primary); font-size: 11px; }
+.scene-editor > select { margin-bottom: 9px; text-overflow: ellipsis; }
+.scene-editor select { color-scheme: dark; }
+.scene-fields fieldset { min-inline-size: 0; border: 0; }
+.scene-fields fieldset:disabled { opacity: .65; }
 .scene-values, .scene-comparison {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
   margin-bottom: 8px;
 }
-.scene-values label { display: grid; gap: 4px; }
+.scene-values label { display: grid; gap: 4px; min-width: 0; }
+.scene-wide { grid-column: 1 / -1; }
+.scene-values .scene-spread { grid-template-columns: 1fr 68px; align-items: center; }
+.scene-linked, .scene-layer-options, .scene-layer-options [role=group], .scene-jobs {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-variant-numeric: tabular-nums;
+}
+.scene-layer-options { flex-wrap: wrap; justify-content: space-between; }
+.scene-layer-options .scene-all { align-self: center; }
+.scene-swatch {
+  position: relative;
+  display: flex;
+  align-items: center;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  min-height: 26px;
+  padding-left: 32px;
+  font-variant-numeric: tabular-nums;
+}
+.scene-swatch:hover { border-color: var(--border-strong); }
+.scene-swatch input[type=color] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0 6px;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+.scene-swatch input::-webkit-color-swatch { max-width: 15px; border-radius: 3px; border: 1px solid var(--border-strong); }
+.scene-jobs { font-size: 11px; color: var(--text-secondary); flex-wrap: wrap; }
+.scene-jobs button { margin-left: auto; }
+.scene-jobs progress { min-width: 24px; width: 0; flex: 1; height: 6px; accent-color: var(--accent); }
+.scene-editor .scene-jobs { margin-top: 5px; }
 .scene-values .scene-all {
   display: flex; align-items: center; align-self: end; min-height: 27px; gap: 6px;
 }
@@ -354,16 +398,18 @@ button:disabled {
 .scene-comparison img { display: block; width: 100%; margin-bottom: 4px; border-radius: 3px; }
 .scene-comparison figcaption { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .scene-actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 9px; }
-.scene-fields [role="alert"], .scene-add [role="alert"] {
+.scene-editor [role="alert"], .scene-add [role="alert"] {
   margin-top: 6px; color: #fca5a5; overflow-wrap: anywhere;
 }
-.scene-fields :focus-visible, .scene-add :focus-visible {
+.scene-editor :focus-visible, .scene-add :focus-visible {
   outline: 1px solid var(--accent); outline-offset: 2px;
 }
 @media (max-width: 1020px) {
   .scene-add .btn span { display: none; }
   .scene-add .btn { padding: 4px; justify-content: center; }
-  .scene-comparison { grid-template-columns: minmax(0, 1fr); }
+  .scene-comparison, .scene-values { grid-template-columns: minmax(0, 1fr); }
+  .scene-add .btn { font-size: 11px; gap: 3px; }
+  .scene-linked svg { flex-shrink: 0; }
 }
 
 /* Media Search Box */
@@ -1689,6 +1735,10 @@ select:focus {
     width: 198px !important;
     min-width: 190px !important;
   }
+  .panel-inspector .tab-btn { padding-inline: 0; flex: 1 0 auto; }
+  .panel-inspector .tab-btn svg { display: none; }
+  .panel-inspector .tab-btn:not(.active) { color: var(--text-secondary); }
+  .panel-inspector .tab-btn:hover { color: var(--text-primary); }
   .timeline-dock {
     height: 158px !important;
     min-height: 148px !important;

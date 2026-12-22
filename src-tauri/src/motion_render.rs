@@ -72,7 +72,7 @@ pub fn check(p: &Project, s: &Scene) -> Result<()> {
         "Scene too short"
     );
     background(p, s)?;
-
+    crate::motion_graphics::prepare(p, s)?;
     Ok(())
 }
 fn decoder(ff: &str, p: &Project, s: &Scene, first: u32, end: u32) -> Result<Option<Child>> {

@@ -18,6 +18,8 @@ pub struct Scene {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background_asset_id: Option<String>,
     pub layers: Vec<RingLayer>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub overlays: Vec<crate::motion_graphics::Overlay>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -135,6 +137,12 @@ pub fn validate(scene: &Scene) -> Result<()> {
     );
     let layer = &scene.layers[0];
     ensure!(valid_id(&layer.id), "INVALID_LAYER_ID");
+    ensure!(scene.overlays.len() <= 48, "Too many graphic layers");
+    let mut names = HashSet::from([&layer.id]);
+    for item in &scene.overlays {
+        item.validate(scene.duration_frames, &layer.id)?;
+        ensure!(names.insert(&item.id), "Duplicate layer ID");
+    }
     ensure!(
         (1..=4096).contains(&layer.keys.len()) && layer.keys[0].frame == 0,
         "INVALID_KEY: expected 1 to 4096 keys starting at frame 0"
@@ -188,7 +196,13 @@ pub fn evaluate(scene: &Scene, frame: u32) -> Result<Shape> {
 
 pub fn frame_signature(scene: &Scene, frame: u32) -> Result<Value> {
     ensure!(frame < scene.duration_frames, "FRAME_OUT_OF_RANGE");
-    Ok(json!({"bg":scene.background,"dot":sample(scene,frame)}))
+    let active = scene
+        .overlays
+        .iter()
+        .filter(|l| l.active(frame))
+        .map(|l| Ok((l, l.font_digest()?)))
+        .collect::<Result<Vec<_>>>()?;
+    Ok(json!({"graphics":4,"bg":scene.background,"dot":sample(scene,frame),"stack":active}))
 }
 
 // Distance to the nearest and farthest pixel corners bounds the ellipse test.
@@ -230,6 +244,18 @@ pub fn draw(scene: &Scene, frame: u32, rgba: &mut [u8]) -> Result<()> {
             n *= 2;
         }
     }
+    for layer in &scene.overlays {
+        motion_raster::draw(
+            rgba,
+            scene.width,
+            scene.height,
+            frame,
+            scene.fps.num as f64 / scene.fps.den as f64,
+            layer,
+            (f.x, f.y),
+        )?;
+    }
+    let overlay_active = scene.overlays.iter().any(|l| l.active(frame));
     let radius = if f.glow > 0.0 {
         (2.0 * f.rx.max(f.ry)).max(82.0)
     } else {
@@ -246,7 +272,7 @@ pub fn draw(scene: &Scene, frame: u32, rgba: &mut [u8]) -> Result<()> {
         for x in left..right {
             let px = x as f64 + 0.5 - f.x;
             let p = 4 * (y * w + x);
-            if scene.background_asset_id.is_some() || f.glow > 0.0 {
+            if scene.background_asset_id.is_some() || f.glow > 0.0 || overlay_active {
                 let solid =
                     coverage(px, py, f.rx, f.ry) - coverage(px, py, f.rx * f.hole, f.ry * f.hole_y);
                 let halo = if radius > 0.0 {
@@ -363,8 +389,12 @@ pub fn apply_ops(scene: &mut Scene, ops: &Value) -> Result<Option<(u32, u32)>> {
         "INVALID_OPS: expected 1 to 256 edits"
     );
     let mut next = scene.clone();
-    let layer = &mut next.layers[0];
     for item in batch {
+        if item["op"] != "set_key_value" {
+            crate::motion_graphics::edit(&mut next, item)?;
+            continue;
+        }
+        let layer = &mut next.layers[0];
         let op: Edit = serde_json::from_value(item.clone()).context("INVALID_OP")?;
         ensure!(op.op == "set_key_value", "INVALID_OP");
         ensure!(op.layer_id == layer.id, "NO_TARGET: layer");
@@ -379,19 +409,44 @@ pub fn apply_ops(scene: &mut Scene, ops: &Value) -> Result<Option<(u32, u32)>> {
             "rx" => k.rx = op.value,
             "ry" => k.ry = op.value,
             "hole" => k.hole = op.value,
+            "glow" => k.glow = Some(op.value),
+            "holeY" => k.hole_y = Some(op.value),
+            "frame"
+                if k.frame > 0
+                    && op.value.fract() == 0.
+                    && op.value > 0.
+                    && op.value < scene.duration_frames as f64 =>
+            {
+                k.frame = op.value as u32
+            }
             _ => return Err(anyhow!("INVALID_KEY: unsupported field")),
         }
         validate_geometry(k)?;
+        if op.field == "frame" {
+            layer.keys.sort_by_key(|v| v.frame);
+        }
     }
+    validate(&next)?;
     if next == *scene {
         return Ok(None);
     }
-    let changed = |&f: &u32| sample(scene, f) != sample(&next, f);
+    let changed = |&f: &u32| {
+        sample(scene, f) != sample(&next, f)
+            || scene
+                .overlays
+                .iter()
+                .filter(|l| l.active(f))
+                .ne(next.overlays.iter().filter(|l| l.active(f)))
+    };
     let mut frames = (0..scene.duration_frames).filter(changed);
-    let first = frames.next().context("INVALID_KEY: no sampled changes")?;
-    let last = frames.next_back().unwrap_or(first);
+    // Collinear insertions or hidden layers still change editable project data.
+    // The cache keys prevent these no-pixel-change edits from re-encoding blocks.
+    let first = frames.next();
+    let interval = first
+        .map(|f| (f, frames.next_back().unwrap_or(f) + 1))
+        .unwrap_or((0, 0));
     *scene = next;
-    Ok(Some((first, last + 1)))
+    Ok(Some(interval))
 }
 
 #[cfg(test)]

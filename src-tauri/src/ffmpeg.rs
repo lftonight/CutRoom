@@ -1193,8 +1193,99 @@ fn build_visual_clip_stream(
     Some((pos_x_frac, pos_y_frac))
 }
 
+/// Sample the actual export graph. Select *after* tracks, transitions and
+/// captions so timing and keyframe interpolation use the uncut timeline.
+pub(crate) async fn preview_composition(
+    ffmpeg: &str,
+    project: &Project,
+    runtime: &RuntimeInfo,
+    fonts: &[FontInfo],
+    frames: &mut std::collections::BTreeMap<u64, String>,
+) -> Result<()> {
+    static PERMIT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+    let _permit = PERMIT.try_acquire().context("COMPOSITE_BUSY")?;
+    anyhow::ensure!((1..=4).contains(&frames.len()), "Invalid preview request");
+    let req = ExportRequest {
+        output_path: String::new(),
+        width: Some(project.width),
+        height: Some(project.height),
+        shape: "original".into(),
+        format: Some("mp4".into()),
+        fps: Some(project.fps),
+        codec: "libx264".into(),
+        quality: "high".into(),
+        loudness_lufs: None,
+        range_only: false,
+        include_audio: false,
+        burn_captions: true,
+    };
+    let (_cancel, rx) = tokio::sync::watch::channel(false);
+    let render = render_project(ffmpeg, project, &req, runtime, fonts, None, rx, |_| {}, |_| {}, Some(frames));
+    tokio::time::timeout(std::time::Duration::from_secs(180), render)
+        .await.context("COMPOSITE_TIMEOUT")??;
+    Ok(())
+}
+
+async fn collect_preview(
+    ffmpeg: &str,
+    mut args: Vec<String>,
+    mut graph: Vec<String>,
+    frames: &mut std::collections::BTreeMap<u64, String>,
+) -> Result<()> {
+    use crate::motion_render::Temp;
+    use base64::Engine;
+    let indexes = frames.keys().map(|n| format!("eq(n,{n})")).collect::<Vec<_>>().join("+");
+    graph.push(format!("[vout]select='{indexes}',scale=640:640:force_original_aspect_ratio=decrease:force_divisible_by=2,format=rgb24[preview]"));
+    let id = Uuid::new_v4();
+    let dir = cache_dir();
+    let script = Temp(dir.join(format!("preview-{id}.txt")));
+    tokio::fs::write(&script.0, graph.join(";\n")).await?;
+    let paths: Vec<_> = (0..frames.len())
+        .map(|n| Temp(dir.join(format!("preview-{id}-{n}.png")))).collect();
+    // The image2 pattern has exactly one numeric field, even when a user's
+    // local data directory contains percent signs.
+    let pattern = PathBuf::from(dir.to_string_lossy().replace('%', "%%"))
+        .join(format!("preview-{id}-%d.png"));
+    if let Some(flag) = args.iter_mut().find(|a| a.as_str()=="-y") {
+        *flag = "-n".into();
+    }
+    let mut cmd = AsyncCommand::new(ffmpeg);
+    apply_no_window_async(&mut cmd);
+    let status = cmd.args(&args).args(["-nostdin","-filter_complex_script"]).arg(&script.0)
+        .args(["-map","[preview]","-an","-frames:v",&frames.len().to_string(),
+            "-fps_mode","passthrough","-c:v","png","-threads","1","-f","image2","-start_number","0"])
+        .arg(pattern).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
+        .kill_on_drop(true).status().await?;
+    anyhow::ensure!(status.success(),"COMPOSITE_ENCODE_FAILED");
+    for (png,path) in frames.values_mut().zip(paths) {
+        let data = tokio::fs::read(&path.0).await.context("COMPOSITE_MISSING_FRAME")?;
+        anyhow::ensure!(data.starts_with(b"\x89PNG\r\n\x1a\n"),"Invalid PNG");
+        *png = base64::engine::general_purpose::STANDARD.encode(data);
+    }
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 pub async fn export_project<F, S>(
+    ffmpeg: &str,
+    project: &Project,
+    req: &ExportRequest,
+    runtime: &RuntimeInfo,
+    fonts: &[FontInfo],
+    nvenc_semaphore: Option<std::sync::Arc<tokio::sync::Semaphore>>,
+    cancel_rx: tokio::sync::watch::Receiver<bool>,
+    on_progress: F,
+    on_state: S,
+) -> Result<(String, f64)>
+where
+    F: FnMut(f64) + Send,
+    S: FnMut(&str) + Send,
+{
+    render_project(ffmpeg, project, req, runtime, fonts, nvenc_semaphore, cancel_rx, on_progress, on_state, None).await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn render_project<F, S>(
     ffmpeg: &str,
     project: &Project,
     req: &ExportRequest,
@@ -1204,6 +1295,7 @@ pub async fn export_project<F, S>(
     mut cancel_rx: tokio::sync::watch::Receiver<bool>,
     mut on_progress: F,
     mut on_state: S,
+    selected: Option<&mut std::collections::BTreeMap<u64, String>>,
 ) -> Result<(String, f64)>
 where
     F: FnMut(f64) + Send,
@@ -1608,6 +1700,12 @@ where
     }
 
     filter_parts.push(format!("[{current_video}]format=yuv420p[vout]"));
+
+    if let Some(frames) = selected {
+        let _captions = temp_ass_path.map(crate::motion_render::Temp);
+        collect_preview(ffmpeg, args, filter_parts, frames).await?;
+        return Ok(("png".to_string(), started.elapsed().as_secs_f64()));
+    }
 
     // Audio tracks mixing with per-track stems + Sidechain Auto-Ducking!
     let mut track_stems: HashMap<String, String> = HashMap::new();

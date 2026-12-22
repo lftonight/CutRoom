@@ -982,6 +982,10 @@ export default function App() {
   const sceneProps = {
     project: snap.project,
     sessionId: snap.sessionId ?? activeSid,
+    onLocate: (time: number) => {
+      setIsPlaying(false);
+      seek(time);
+    },
     onCommit: ({ snapshot, clipId }: { snapshot: Snapshot; clipId: string }, time: number, isNew: boolean) => {
       // Rendering may finish after the user switches projects or sessions.
       const current = currentSnap.current;

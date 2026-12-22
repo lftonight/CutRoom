@@ -553,7 +553,7 @@ fn check_loopback_headers(headers: &HeaderMap) -> bool {
 }
 
 const MCP_INSTRUCTIONS: &str = "CutRoom is a lightweight native Windows video editor with NVENC hardware export and live Multi-Agent Swarm Cursors. \
-Times are in seconds except the scene tools, which use zero-based frame numbers. Call scene_inspect and pass projectId and projectRev as project_id and expected_rev, scene_create to insert, scene_patch with dry_run=true to preview key changes, then commit with a fresh request ID. Use scene_preview in isolated mode or export for the full composition. scene_render warms local chunks; scene_job reports progress or cancels by jobId. Video tracks are V1, V2, ... (higher tracks overlay lower ones for Picture-in-Picture & titles) \
+Times are in seconds except the scene tools, which use zero-based frame numbers. Call scene_inspect and pass projectId and projectRev as project_id and expected_rev, scene_create to insert, scene_patch with dry_run=true to preview key changes, then commit with a fresh request ID. scene_preview supports isolated scenes or composite timeline frames. scene_render warms local chunks; scene_job reports progress or cancels by jobId. Video tracks are V1, V2, ... (higher tracks overlay lower ones for Picture-in-Picture & titles) \
 and audio tracks are A1, A2, .... Key capabilities: \
 1) Transitions (26 real FFmpeg xfade presets): call list_transitions + set_transition on clips (dissolve, fadeWhite, wipe, slideLeft, circleOpen, radial, zoomIn, pixelize, hBlur, squeezeH, hlSlice, etc.). \
 2) Camera Motion (15 presets): call list_motions + set_motion (kenBurnsIn, kenBurnsOut, dramaticPush, panLeft/Right/Up/Down, handheld, float, dutchTilt, punchZoomIn, whipZoomOut, shakeImpact, heartbeat, vigPulse), plus add_zoom for screen-recording focus zooms and set_transform + set_mask for rounded/circle PiP. \
@@ -598,20 +598,25 @@ pub fn mcp_tool_definitions() -> Vec<Value> {
     vec![
         tool_def("scene_inspect", "Read the current project revision and, optionally, one clip's editable scene.",
             json!({"project_id":{"type":"string"},"clip_id":{"type":"string"}}), &[], true),
-        tool_def("scene_create", "Render and insert an opaque ring scene into an empty range. Omit scene for the four-second template.",
-            with_identity(json!({"track_id":{"type":"string"},"start_frame":{"type":"integer","minimum":0},"scene":{"type":"object"}})),
+        tool_def("scene_create", "Insert an editable scene into a free range. Supply scene or select the ring or vibe template.",
+            with_identity(json!({"track_id":{"type":"string"},"start_frame":{"type":"integer","minimum":0},
+                "template":{"enum":["ring","vibe"]},"scene":{"type":"object"}})),
             &["project_id","expected_rev","request_id","track_id","start_frame"],false),
-        tool_def("scene_patch", "Edit ring keyframes in one undo step. Use dry_run first for before/after PNGs and affected intervals.",
+        tool_def("scene_patch", "Edit keys and graphic layers atomically. Use set_layer with field text for titles. Preview via dry_run; preview_frame addresses a local frame.",
             with_identity(json!({"clip_id":{"type":"string"},"scene_id":{"type":"string"},"scope":{"enum":["instance","all_refs"]},
-                "dry_run":{"type":"boolean"},"background_asset_id":{"type":"string"},
+                "dry_run":{"type":"boolean"},"background_asset_id":{"type":["string","null"]},
+                "preview_frame":{"type":"integer","minimum":0},
                 "ops":{"type":"array","minItems":1,"maxItems":256,"items":{"type":"object","properties":{
-                    "op":{"const":"set_key_value"},"layer_id":{"type":"string"},"key_id":{"type":"string"},
-                    "field":{"enum":["x","y","rx","ry","hole"]},"value":{"type":"number"}},
-                    "required":["op","layer_id","key_id","field","value"]}}
+                    "op":{"enum":["set_key_value","add_key","delete_key","set_layer","add_layer","delete_layer","move_layer"]},
+                    "layer_id":{"type":"string"},"key_id":{"type":"string"},"field":{"type":"string"},
+                    "value":{},"index":{"type":"integer","minimum":0},"layer":{"type":"object"},"key":{"type":"object"}},
+                    "required":["op"]}}
             })), &["project_id","expected_rev","request_id","clip_id","scene_id","scope","ops","dry_run"], false),
-        tool_def("scene_preview", "Preview up to four isolated scene frames, addressed by timeline frame number.",
+        tool_def("scene_preview", "Preview up to four timeline frames inside a scene clip. Isolated renders the scene alone; composite includes other tracks, transitions and visible captions.",
             json!({"project_id":{"type":"string"},"expected_rev":{"type":"integer"},"clip_id":{"type":"string"},
-                "frames":{"type":"array","minItems":1,"maxItems":4,"items":{"type":"integer"}},"mode":{"const":"isolated"},"ops":{"type":"array"}}),
+                "frames":{"type":"array","minItems":1,"maxItems":4,"items":{"type":"integer","minimum":0}},
+                "mode":{"enum":["isolated","composite"]},"scope":{"enum":["instance","all_refs"]},
+                "ops":{"type":"array"},"background_asset_id":{"type":["string","null"]}}),
             &["project_id","expected_rev","clip_id","frames","mode"],true),
         tool_def("scene_render", "Warm motion chunks in the current session. Returns jobId without changing clips. Use export to produce a video.",
             json!({"project_id":{"type":"string"},"expected_rev":{"type":"integer"},"clip_id":{"type":"string"},

@@ -238,10 +238,28 @@ export interface RingKey {
   rx: number;
   ry: number;
   hole: number;
-  hole_y?: number;
+  holeY?: number;
   glow?: number;
   rgb: [number, number, number];
   ease: "hold" | "linear" | "smoothstep";
+}
+
+export interface GraphicLayer {
+  id: string;
+  type: "text" | "waves" | "cursor" | "pointer" | "panel" | "iris" | "gradient" | "image";
+  start: number;
+  end: number;
+  visible?: boolean;
+  x?: number;
+  y?: number;
+  text?: string;
+  size?: number;
+  color?: string;
+  color2?: string;
+  amplitude?: number;
+  glow?: number;
+  follow?: string;
+  scale?: number;
 }
 
 export interface MotionScene {
@@ -254,6 +272,7 @@ export interface MotionScene {
   background: string;
   backgroundAssetId?: string;
   layers: { id: string; type: "ring"; keys: RingKey[] }[];
+  overlays?: GraphicLayer[];
 }
 
 export interface Project {
