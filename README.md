@@ -12,6 +12,8 @@
 >
 > **CutRoom is an ultra-lightweight (~5 MB single executable, ~12 MB RAM `--headless`), 100% local, MIT open-source video editing studio for Windows built from the ground up for concurrent AI Agents and fast rough-to-final cuts.** Download directly from [GitHub Releases](https://github.com/lftonight/CutRoom/releases) — zero installation, zero cloud lock-in, no sign-in, no watermarks. Features **optional offline `whisper.cpp` 1-click auto-subtitles**, **Egolite-style multi-window pop-out with live Human Takeover / Hand Back to Agent**, **3-wheel color grading**, **4K multi-format NVENC export**, and **55 built-in MCP tools**. See [`CHANGELOG.md`](CHANGELOG.md) for full release history.
 
+> **Proposal** · The [design for editable motion scenes](docs/motion/README.zh-CN.md) (in Chinese) uses the Vibe Drawing intro to explore editing individual objects, previewing changes and rendering only the affected frames. The [implementation plan](docs/motion/HANDOFF.zh-CN.md) includes a four-second reference example. The proposed scene tools are not available in the current release.
+
 ![CutRoom v0.8.0 — Live 9-Agent Swarm Editing & Cinema-Lens Identity](docs/images/cutroom-v080-editor.png)
 
 ![CutRoom v0.8.0 — Egolite-Style Multi-Window Concurrent Workspaces & Live Human Takeover / Hand Back to Agent](docs/images/cutroom-v080-multiwindow.png)
@@ -37,7 +39,7 @@
 | Transitions & Motion | Metal Shaders | **26 native FFmpeg `xfade` zero-drift transitions + 15 RGBA Lanczos camera motions + smooth `Zoom Move` keyframes** |
 | Voice, SFX & Mixing | CoreAudio / AVAudioEngine | **Multi-language offline Windows 11 TTS (`en-US`/`zh-CN`/`ja-JP`) + OpenAI-compatible TTS + 20 CC0 DSP SFX + auto-ducking** |
 | Subtitles & Fonts | CoreText | **Dedicated `CC` track + `.srt` import & export + `libass` burn-in + 8 SIL OFL commercial-free fonts & 13 system fonts** |
-| AI Agent Control | Local HTTP MCP | **Built-in Axum MCP (`http://127.0.0.1:47920/mcp`, 53 tools + Multi-Session Concurrency + Auto-Launch Stdio Bridge + Live Swarm Cursors + Per-Session Atomic Autosave)** |
+| AI Agent Control | Local HTTP MCP | **Built-in Axum MCP (`http://127.0.0.1:47920/mcp`, 55 tools + Multi-Session Concurrency + Auto-Launch Stdio Bridge + Live Swarm Cursors + Per-Session Atomic Autosave)** |
 
 ---
 
@@ -127,7 +129,7 @@ Every script needed to build from scratch, fetch free commercial fonts, bridge M
 
 ---
 
-### Option 2: Connect AI Agents via MCP (53 Tools + Auto-Launch + Multi-Session Concurrency)
+### Option 2: Connect AI Agents via MCP (55 Tools + Auto-Launch + Multi-Session Concurrency)
 
 Agents can **auto-launch** CutRoom without any manual double-clicking, run **pure headless** (~12 MB RAM), or share one visible **Studio Wall** window across multiple concurrent agents:
 
@@ -162,7 +164,7 @@ Agents can **auto-launch** CutRoom without any manual double-clicking, run **pur
   }
   ```
   *(Pass `--headless` in `args` for zero-window background editing; in unzipped portable releases the script is at `<PATH_TO_CUTROOM>\mcp-bridge.mjs`.)*
-- **Direct HTTP JSON-RPC (No MCP client required)**: Full **53-tool** reference, multi-session concurrency guide, multi-format 4K export options, and copy-paste PowerShell & Python helpers are in **[`docs/AGENT_GUIDE.md`](docs/AGENT_GUIDE.md)**.
+- **Direct HTTP JSON-RPC (No MCP client required)**: Tool usage, multi-session concurrency, multi-format 4K export options, and copy-paste PowerShell & Python helpers are in **[`docs/AGENT_GUIDE.md`](docs/AGENT_GUIDE.md)**.
 
 > Full version-by-version release notes: **[`CHANGELOG.md`](CHANGELOG.md)**
 

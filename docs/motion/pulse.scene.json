@@ -1,0 +1,80 @@
+{
+  "schemaVersion": 1,
+  "id": "intro-orbit",
+  "width": 1920,
+  "height": 1080,
+  "fps": {
+    "num": 30,
+    "den": 1
+  },
+  "durationFrames": 120,
+  "background": "#FAFAF9",
+  "layers": [
+    {
+      "id": "dot",
+      "type": "ring",
+      "keys": [
+        {
+          "id": "a",
+          "frame": 0,
+          "x": 960,
+          "y": 490,
+          "rx": 156,
+          "ry": 212,
+          "hole": 0.36,
+          "rgb": [
+            8,
+            11,
+            16
+          ],
+          "ease": "hold"
+        },
+        {
+          "id": "b",
+          "frame": 29,
+          "x": 960,
+          "y": 490,
+          "rx": 156,
+          "ry": 212,
+          "hole": 0.36,
+          "rgb": [
+            8,
+            11,
+            16
+          ],
+          "ease": "smoothstep"
+        },
+        {
+          "id": "c",
+          "frame": 45,
+          "x": 960,
+          "y": 530,
+          "rx": 23,
+          "ry": 23,
+          "hole": 0,
+          "rgb": [
+            14,
+            115,
+            241
+          ],
+          "ease": "smoothstep"
+        },
+        {
+          "id": "d",
+          "frame": 90,
+          "x": 1540,
+          "y": 740,
+          "rx": 23,
+          "ry": 23,
+          "hole": 0,
+          "rgb": [
+            14,
+            115,
+            241
+          ],
+          "ease": "hold"
+        }
+      ]
+    }
+  ]
+}

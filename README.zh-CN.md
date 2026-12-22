@@ -12,6 +12,8 @@
 >
 > **CutRoom 是一款专为多 AI Agent 并发批量剪辑与人机协同而生的纯本地 Windows 原生视频剪辑室（单文件仅 ~5 MB，纯无头 `--headless` 仅占 ~12 MB 内存）**，可直接前往本仓库 [Releases](../../releases) 免费下载绿色版（免安装、无需登录、无水印、纯本地离线）。内置 **可选本地 `whisper.cpp` 一键转字幕**、**类 Egolite 多窗口并行与人工接管/交还 Agent**、**电影级三色轮**、**4K 多格式 NVENC 硬件导出** 与 **55 个 MCP 工具**。完整更新日志见 [`CHANGELOG.md`](CHANGELOG.md)。
 
+> **开发提案** · [CutRoom 可编辑动效技术方案](docs/motion/README.zh-CN.md)以 Vibe Drawing 的片头为例，说明怎样在时间线里调整单个对象、预览改动并局部重渲染。[开发任务和验收](docs/motion/HANDOFF.zh-CN.md)附有四秒样例。提案中的场景工具尚未发布。
+
 ![CutRoom v0.8.0 — 9 光标多智能体实时并发剪辑与全新电影镜头商标](docs/images/cutroom-v080-editor.png)
 
 ![CutRoom v0.8.0 — 类 Egolite 多窗口原生并发剪辑与人工接管 / 交还给 Agent](docs/images/cutroom-v080-multiwindow.png)
@@ -37,7 +39,7 @@
 | 转场与运镜 | Metal Shader | **26 款真 FFmpeg `xfade` 零漂移转场 + 15 款 RGBA Lanczos 丝滑运镜 + 平滑推拉放大 (`Zoom Move`)** |
 | 配音、音效与混音 | CoreAudio / AVAudioEngine | **Windows 11 多语种离线 TTS (`zh-CN`/`en-US`/`ja-JP`) + OpenAI 兼容 TTS + 20 款 CC0 DSP 音效 + 自动闪避** |
 | 字幕与字体 | CoreText | **专属 `CC` 字幕轨 + `.srt` 导入与导出 + `libass` 烧录 + 8 款 SIL OFL 商用开源字体 & 13 款系统字体** |
-| AI Agent 协同 | 本地 HTTP MCP | **本地 Axum MCP (`http://127.0.0.1:47920/mcp`，内置 53 工具 + 原生多开并发隔离 + 自动拉起 Stdio 桥接 + 多鼠标光标 + 分会话自动备份)** |
+| AI Agent 协同 | 本地 HTTP MCP | **本地 Axum MCP (`http://127.0.0.1:47920/mcp`，内置 55 个工具 + 原生多开并发隔离 + 自动拉起 Stdio 桥接 + 多鼠标光标 + 分会话自动备份)** |
 
 ---
 
@@ -125,7 +127,7 @@
 
 ---
 
-### 方式二：接入 AI Agent 批量并发自动剪辑（53 工具 + 自动拉起 + 多开隔离）
+### 方式二：接入 AI Agent 批量并发自动剪辑（55 个工具 + 自动拉起 + 多开隔离）
 
 Agent 无需人工双击或把软件挂在前台，既可以**纯无头模式**在后台批量跑剪辑，也可以共用同一个**并发监控墙（Studio Wall）**并行剪辑不同视频：
 
@@ -160,7 +162,7 @@ Agent 无需人工双击或把软件挂在前台，既可以**纯无头模式**�
   }
   ```
   *（附加 `"--headless"` 即可零窗口纯后台运行；在绿色解压包中桥接脚本位于 `<你的CutRoom目录>\mcp-bridge.mjs`。）*
-- **无 MCP 插件时也可直接通过 HTTP JSON-RPC 调用**：完整的 **53 工具**参数手册、多会话并发架构、多画幅/4K 导出指南与 PowerShell / Python 调用脚本请查阅 **[`docs/AGENT_GUIDE.zh-CN.md`](docs/AGENT_GUIDE.zh-CN.md)**。
+- **无 MCP 插件时也可直接通过 HTTP JSON-RPC 调用**：工具参数说明、多会话并发架构、多画幅/4K 导出指南与 PowerShell / Python 调用脚本请查阅 **[`docs/AGENT_GUIDE.zh-CN.md`](docs/AGENT_GUIDE.zh-CN.md)**。
 
 > 完整更新日志请参阅 **[`CHANGELOG.md`](CHANGELOG.md)**
 

@@ -1,0 +1,83 @@
+<?xml version='1.0' encoding='utf-8'?>
+<mxfile host="drawio">
+  <diagram name="CutRoom Motion" id="cutroom-motion-rfc">
+    <mxGraphModel grid="1" gridSize="10" pageWidth="1520" pageHeight="810" background="#FFFFFF">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="heading" parent="1" vertex="1" style="html=1;whiteSpace=wrap;fontFamily=Microsoft YaHei;verticalAlign=middle;text;strokeColor=none;fillColor=none;align=left;spacing=0;fontSize=34;fontColor=#102945;fontStyle=1;" value="CutRoom  /  可编辑动效的两条路径">
+          <mxGeometry x="38" y="20" width="1410" height="58" as="geometry" />
+        </mxCell>
+        <mxCell id="sub" parent="1" vertex="1" style="html=1;whiteSpace=wrap;fontFamily=Microsoft YaHei;verticalAlign=middle;text;strokeColor=none;fillColor=none;align=left;spacing=0;fontSize=21;fontColor=#49607A;fontStyle=0;" value="编辑时保存场景与参数，播放时复用渲染结果。预览和导出按同一帧号求值。">
+          <mxGeometry x="40" y="85" width="1440" height="43" as="geometry" />
+        </mxCell>
+        <mxCell id="a" parent="1" vertex="1" style="html=1;whiteSpace=wrap;fontFamily=Microsoft YaHei;verticalAlign=middle;text;strokeColor=none;fillColor=none;align=left;spacing=0;fontSize=22;fontColor=#174AB0;fontStyle=1;" value="01    编辑与保存">
+          <mxGeometry x="40" y="155" width="240" height="48" as="geometry" />
+        </mxCell>
+        <mxCell id="b" parent="1" vertex="1" style="html=1;whiteSpace=wrap;fontFamily=Microsoft YaHei;verticalAlign=middle;text;strokeColor=none;fillColor=none;align=left;spacing=0;fontSize=22;fontColor=#00746B;fontStyle=1;" value="02    求值与合成">
+          <mxGeometry x="40" y="396" width="240" height="48" as="geometry" />
+        </mxCell>
+        <mxCell id="input" parent="1" vertex="1" style="html=1;whiteSpace=wrap;fontFamily=Microsoft YaHei;verticalAlign=middle;rounded=1;absoluteArcSize=1;arcSize=22;fillColor=#F5F7FB;strokeColor=#BAC8DA;strokeWidth=1.5;fontSize=22;spacing=4;align=center;fontColor=#263F61;" value="&lt;b&gt;时间线与 MCP&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:17px&quot;&gt;选中对象 · 发出修改&lt;/span&gt;">
+          <mxGeometry x="40" y="224" width="300" height="126" as="geometry" />
+        </mxCell>
+        <mxCell id="transaction" parent="1" vertex="1" style="html=1;whiteSpace=wrap;fontFamily=Microsoft YaHei;verticalAlign=middle;rounded=1;absoluteArcSize=1;arcSize=22;fillColor=#EFF5FF;strokeColor=#9AB6EF;strokeWidth=1.5;fontSize=22;spacing=4;align=center;fontColor=#103A82;" value="&lt;b&gt;会话内事务&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:17px&quot;&gt;接管检查 · 版本校验 · 撤销&lt;/span&gt;">
+          <mxGeometry x="420" y="224" width="300" height="126" as="geometry" />
+        </mxCell>
+        <mxCell id="project" parent="1" vertex="1" style="html=1;whiteSpace=wrap;fontFamily=Microsoft YaHei;verticalAlign=middle;rounded=1;absoluteArcSize=1;arcSize=22;fillColor=#162F52;strokeColor=#162F52;strokeWidth=1.5;fontSize=22;spacing=4;align=center;fontColor=#FFFFFF;" value="&lt;b&gt;工程内的动效场景&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:17px&quot;&gt;图层 · 参数 · 关键帧 · 素材&lt;/span&gt;">
+          <mxGeometry x="800" y="224" width="300" height="126" as="geometry" />
+        </mxCell>
+        <mxCell id="codec" parent="1" vertex="1" style="html=1;whiteSpace=wrap;fontFamily=Microsoft YaHei;verticalAlign=middle;rounded=1;absoluteArcSize=1;arcSize=22;fillColor=#F5F7FB;strokeColor=#BAC8DA;strokeWidth=1.5;fontSize=22;spacing=4;align=center;fontColor=#263F61;" value="&lt;b&gt;工程读写&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:17px&quot;&gt;迁移 · 自动保存 · 换机&lt;/span&gt;">
+          <mxGeometry x="1180" y="224" width="300" height="126" as="geometry" />
+        </mxCell>
+        <mxCell id="frames" parent="1" vertex="1" style="html=1;whiteSpace=wrap;fontFamily=Microsoft YaHei;verticalAlign=middle;rounded=1;absoluteArcSize=1;arcSize=22;fillColor=#F5F7FB;strokeColor=#BAC8DA;strokeWidth=1.5;fontSize=22;spacing=4;align=center;fontColor=#263F61;" value="&lt;b&gt;渲染任务&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:17px&quot;&gt;快照 · 尺寸 · 帧区间&lt;/span&gt;">
+          <mxGeometry x="40" y="478" width="300" height="126" as="geometry" />
+        </mxCell>
+        <mxCell id="evaluate" parent="1" vertex="1" style="html=1;whiteSpace=wrap;fontFamily=Microsoft YaHei;verticalAlign=middle;rounded=1;absoluteArcSize=1;arcSize=22;fillColor=#E7F7F3;strokeColor=#73BFB2;strokeWidth=1.5;fontSize=22;spacing=4;align=center;fontColor=#075F56;" value="&lt;b&gt;按帧求值&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:17px&quot;&gt;局部时间 · 插值 · 布局&lt;/span&gt;">
+          <mxGeometry x="420" y="478" width="300" height="126" as="geometry" />
+        </mxCell>
+        <mxCell id="renderer" parent="1" vertex="1" style="html=1;whiteSpace=wrap;fontFamily=Microsoft YaHei;verticalAlign=middle;rounded=1;absoluteArcSize=1;arcSize=22;fillColor=#E7F7F3;strokeColor=#73BFB2;strokeWidth=1.5;fontSize=22;spacing=4;align=center;fontColor=#075F56;" value="&lt;b&gt;渲染与分段缓存&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:17px&quot;&gt;命中复用 · 未命中重绘&lt;/span&gt;">
+          <mxGeometry x="800" y="478" width="300" height="126" as="geometry" />
+        </mxCell>
+        <mxCell id="output" parent="1" vertex="1" style="html=1;whiteSpace=wrap;fontFamily=Microsoft YaHei;verticalAlign=middle;rounded=1;absoluteArcSize=1;arcSize=22;fillColor=#F5F7FB;strokeColor=#BAC8DA;strokeWidth=1.5;fontSize=22;spacing=4;align=center;fontColor=#263F61;" value="&lt;b&gt;预览或导出&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:17px&quot;&gt;播放器 · FFmpeg 合成&lt;/span&gt;">
+          <mxGeometry x="1180" y="478" width="300" height="126" as="geometry" />
+        </mxCell>
+        <mxCell id="input-to-transaction" parent="1" source="input" target="transaction" edge="1" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;exitX=1;exitY=0.5;entryX=0;entryY=0.5;endArrow=block;endFill=1;strokeWidth=2;strokeColor=#526C89;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="transaction-to-project" parent="1" source="transaction" target="project" edge="1" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;exitX=1;exitY=0.5;entryX=0;entryY=0.5;endArrow=block;endFill=1;strokeWidth=2;strokeColor=#526C89;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="project-to-codec" parent="1" source="project" target="codec" edge="1" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;exitX=1;exitY=0.5;entryX=0;entryY=0.5;endArrow=block;endFill=1;strokeWidth=2;strokeColor=#526C89;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="frames-to-evaluate" parent="1" source="frames" target="evaluate" edge="1" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;exitX=1;exitY=0.5;entryX=0;entryY=0.5;endArrow=block;endFill=1;strokeWidth=2;strokeColor=#526C89;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="evaluate-to-renderer" parent="1" source="evaluate" target="renderer" edge="1" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;exitX=1;exitY=0.5;entryX=0;entryY=0.5;endArrow=block;endFill=1;strokeWidth=2;strokeColor=#526C89;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="renderer-to-output" parent="1" source="renderer" target="output" edge="1" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;exitX=1;exitY=0.5;entryX=0;entryY=0.5;endArrow=block;endFill=1;strokeWidth=2;strokeColor=#526C89;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="project-to-renderer" parent="1" source="project" target="renderer" edge="1" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;exitX=0.5;exitY=1;entryX=0.5;entryY=0;endArrow=block;endFill=1;strokeWidth=2;strokeColor=#526C89;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="dep" parent="1" vertex="1" style="html=1;whiteSpace=wrap;fontFamily=Microsoft YaHei;verticalAlign=middle;text;strokeColor=none;fillColor=none;align=left;spacing=0;fontSize=17;fontColor=#486078;fontStyle=0;" value="素材指纹与渲染配置">
+          <mxGeometry x="970" y="376" width="470" height="54" as="geometry" />
+        </mxCell>
+        <mxCell id="transaction-to-evaluate" parent="1" source="transaction" target="evaluate" edge="1" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;exitX=0.5;exitY=1;entryX=0.5;entryY=0;endArrow=block;endFill=1;strokeWidth=2;strokeColor=#526C89;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="edit" parent="1" vertex="1" style="html=1;whiteSpace=wrap;fontFamily=Microsoft YaHei;verticalAlign=middle;text;strokeColor=none;fillColor=none;align=left;spacing=0;fontSize=17;fontColor=#486078;fontStyle=0;" value="提交后的只读快照">
+          <mxGeometry x="590" y="376" width="330" height="54" as="geometry" />
+        </mxCell>
+        <mxCell id="example" parent="1" vertex="1" style="html=1;whiteSpace=wrap;fontFamily=Microsoft YaHei;verticalAlign=middle;text;strokeColor=none;fillColor=none;align=left;spacing=0;fontSize=21;fontColor=#102945;fontStyle=1;" value="验收示例    调整蓝点终点后，只重算受影响的动效。撤销恢复原轨迹，独立音轨保持不变。">
+          <mxGeometry x="40" y="659" width="1450" height="45" as="geometry" />
+        </mxCell>
+        <mxCell id="phase" parent="1" vertex="1" style="html=1;whiteSpace=wrap;fontFamily=Microsoft YaHei;verticalAlign=middle;text;strokeColor=none;fillColor=none;align=left;spacing=0;fontSize=18;fontColor=#526C89;fontStyle=0;" value="第一阶段使用不透明全画幅代理。第二阶段再接入透明叠加和多层合成。">
+          <mxGeometry x="40" y="722" width="1420" height="42" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>
