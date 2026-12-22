@@ -617,6 +617,9 @@ pub struct Clip {
     pub kind: ClipKind,
     #[serde(default)]
     pub asset_id: Option<String>,
+    /// Editable source for a generated video. asset_id remains the playable proxy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scene_id: Option<String>,
     pub name: String,
     pub start: f64,
     pub duration: f64,
@@ -681,6 +684,9 @@ pub struct Project {
     pub tracks: Vec<Track>,
     pub clips: Vec<Clip>,
     pub assets: Vec<MediaAsset>,
+    /// Keep unsupported scene versions intact when editing unrelated clips.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub motion_scenes: Option<serde_json::Value>,
     #[serde(default)]
     pub markers: Vec<Marker>,
     #[serde(default)]
@@ -713,6 +719,7 @@ impl Default for Project {
             ],
             clips: Vec::new(),
             assets: Vec::new(),
+            motion_scenes: None,
             markers: Vec::new(),
             captions: Vec::new(),
             caption_style: CaptionStyle::default(),
@@ -1015,6 +1022,8 @@ pub fn parse_srt(content: &str) -> Vec<CaptionItem> {
 
 pub struct EditorStore {
     pub project: Project,
+    pub project_rev: u64,
+    pub scene_requests: std::collections::VecDeque<(String, String, serde_json::Value)>,
     pub playhead: f64,
     pub is_playing: bool,
     pub undo_stack: Vec<Project>,
@@ -1030,6 +1039,8 @@ impl EditorStore {
     pub fn new(runtime: RuntimeInfo, voices: Vec<VoiceInfo>, fonts: Vec<FontInfo>) -> Self {
         Self {
             project: Project::default(),
+            project_rev: (Uuid::new_v4().as_u128() >> 80) as u64,
+            scene_requests: std::collections::VecDeque::new(),
             playhead: 0.0,
             is_playing: false,
             undo_stack: Vec::new(),
@@ -1043,6 +1054,7 @@ impl EditorStore {
     }
 
     pub fn push_undo(&mut self) {
+        self.project_rev += 1;
         self.undo_stack.push(self.project.clone());
         if self.undo_stack.len() > 80 {
             self.undo_stack.remove(0);
@@ -1052,6 +1064,7 @@ impl EditorStore {
 
     pub fn undo(&mut self) -> bool {
         if let Some(prev) = self.undo_stack.pop() {
+            self.project_rev += 1;
             self.redo_stack.push(self.project.clone());
             self.project = prev;
             true
@@ -1062,6 +1075,7 @@ impl EditorStore {
 
     pub fn redo(&mut self) -> bool {
         if let Some(next) = self.redo_stack.pop() {
+            self.project_rev += 1;
             self.undo_stack.push(self.project.clone());
             self.project = next;
             true
@@ -1186,6 +1200,7 @@ impl EditorStore {
             track_id: target_track.id.clone(),
             kind: clip_kind,
             asset_id: Some(asset.id.clone()),
+            scene_id: None,
             name: asset.name.clone(),
             start: pos,
             duration: dur,
@@ -1217,6 +1232,7 @@ impl EditorStore {
                         track_id: audio_track.id.clone(),
                         kind: ClipKind::Audio,
                         asset_id: Some(asset.id.clone()),
+                        scene_id: None,
                         name: format!("{} (Audio)", asset.name),
                         start: pos,
                         duration: dur,
@@ -1303,6 +1319,7 @@ impl EditorStore {
             track_id: target_track.id.clone(),
             kind: ClipKind::Text,
             asset_id: None,
+            scene_id: None,
             name: text.chars().take(24).collect(),
             start: pos,
             duration: dur,
@@ -2076,6 +2093,7 @@ impl EditorStore {
             track_id: target_tid,
             kind: ClipKind::Audio,
             asset_id: Some(asset.id),
+            scene_id: None,
             name,
             start: at,
             duration,
@@ -2243,6 +2261,15 @@ impl EditorStore {
     pub fn remove_asset(&mut self, asset_id: &str) -> Result<usize, String> {
         if !self.project.assets.iter().any(|a| a.id == asset_id) {
             return Err(format!("Media asset not found: {asset_id}"));
+        }
+        if let Some(rows) = self.project.motion_scenes.as_ref().and_then(|t| t["scenes"].as_array()) {
+            let active: HashSet<_> = self.project.clips.iter().filter_map(|c| c.scene_id.as_deref()).collect();
+            if rows.iter().any(|row| {
+                row["backgroundAssetId"].as_str() == Some(asset_id)
+                    && row["id"].as_str().is_some_and(|id| active.contains(id))
+            }) {
+                return Err("Asset is the background of a motion scene on the timeline".into());
+            }
         }
         self.push_undo();
         self.project.assets.retain(|a| a.id != asset_id);

@@ -2,6 +2,7 @@ pub mod ffmpeg;
 pub mod fonts;
 pub mod mcp;
 pub mod model;
+pub mod motion_scene;
 pub mod session;
 pub mod sfx;
 pub mod tts;

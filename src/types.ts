@@ -204,6 +204,7 @@ export interface Clip {
   trackId: string;
   kind: ClipKind;
   assetId?: string | null;
+  sceneId?: string;
   name: string;
   start: number;
   duration: number;
@@ -229,6 +230,32 @@ export interface Marker {
   color: string;
 }
 
+export interface RingKey {
+  id: string;
+  frame: number;
+  x: number;
+  y: number;
+  rx: number;
+  ry: number;
+  hole: number;
+  hole_y?: number;
+  glow?: number;
+  rgb: [number, number, number];
+  ease: "hold" | "linear" | "smoothstep";
+}
+
+export interface MotionScene {
+  schemaVersion: number;
+  id: string;
+  width: number;
+  height: number;
+  fps: { num: number; den: number };
+  durationFrames: number;
+  background: string;
+  backgroundAssetId?: string;
+  layers: { id: string; type: "ring"; keys: RingKey[] }[];
+}
+
 export interface Project {
   id: string;
   name: string;
@@ -238,6 +265,7 @@ export interface Project {
   tracks: Track[];
   clips: Clip[];
   assets: MediaAsset[];
+  motionScenes?: { schemaVersion: number; scenes: MotionScene[] };
   markers: Marker[];
   captions: CaptionItem[];
   captionStyle: CaptionStyle;
