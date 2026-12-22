@@ -186,6 +186,11 @@ pub fn evaluate(scene: &Scene, frame: u32) -> Result<Shape> {
     Ok(sample(scene, frame))
 }
 
+pub fn frame_signature(scene: &Scene, frame: u32) -> Result<Value> {
+    ensure!(frame < scene.duration_frames, "FRAME_OUT_OF_RANGE");
+    Ok(json!({"bg":scene.background,"dot":sample(scene,frame)}))
+}
+
 // Distance to the nearest and farthest pixel corners bounds the ellipse test.
 // Supersample only boundary pixels when compositing on a video plate.
 fn coverage(x: f64, y: f64, rx: f64, ry: f64) -> f64 {

@@ -243,6 +243,7 @@ impl StudioManager {
             nvenc_semaphore: nvenc_sem.clone(),
             session_meta: meta.clone(),
             active_session_id: active_id.clone(),
+            motion_jobs: Arc::default(),
         };
 
         let mut map = HashMap::new();
@@ -295,15 +296,19 @@ impl StudioManager {
 
     pub async fn set_active_session(&self, id: &str) -> Result<SharedState, String> {
         let state = {
-            let map = self.sessions.lock().await;
-            map.get(id)
-                .map(|e| e.state.clone())
-                .ok_or_else(|| format!("Session not found: {id}"))?
-        };
-        {
             let mut active = self.active_session_id.lock().await;
+            let sessions = self.sessions.lock().await;
+            let state = sessions.get(id)
+                .map(|e| e.state.clone())
+                .ok_or_else(|| format!("Session not found: {id}"))?;
+            if active.as_str() != id {
+                if let Some(previous) = sessions.get(active.as_str()) {
+                    previous.state.motion_jobs.invalidate(false, false);
+                }
+            }
             *active = id.to_string();
-        }
+            state
+        };
         self.emit_studio_updated();
         if let Some(ref handle) = self.app_handle {
             let _ = handle.emit("project-updated", serde_json::json!({ "sessionId": id }));
@@ -323,6 +328,9 @@ impl StudioManager {
             .ok_or_else(|| format!("Session not found: {id}"))?;
         {
             let mut meta = state.session_meta.lock().await;
+            if normalized == "human" {
+                state.motion_jobs.invalidate(false, true);
+            }
             meta.control_mode = normalized.to_string();
             meta.last_active_ms = now_ms();
             meta.last_action = if normalized == "human" {
@@ -488,10 +496,16 @@ impl StudioManager {
             nvenc_semaphore: self.nvenc_semaphore.clone(),
             session_meta: meta.clone(),
             active_session_id: self.active_session_id.clone(),
+            motion_jobs: Arc::default(),
         };
 
         {
             let mut map = self.sessions.lock().await;
+            // Recheck after acquiring fonts and the order lock. Two simultaneous
+            // first requests for one slug must bind to the same job owner.
+            if let Some(existing) = map.get(&id) {
+                return (id, existing.state.clone(), false);
+            }
             map.insert(
                 id.clone(),
                 SessionEntry {
@@ -533,9 +547,8 @@ impl StudioManager {
     pub async fn close_session(&self, id: &str) -> Result<String, String> {
         let removed = {
             let mut map = self.sessions.lock().await;
-            if !map.contains_key(id) {
-                return Err(format!("Session not found: {id}"));
-            }
+            let entry = map.get(id).ok_or_else(|| format!("Session not found: {id}"))?;
+            entry.state.motion_jobs.invalidate(true, false);
             map.remove(id)
         };
 

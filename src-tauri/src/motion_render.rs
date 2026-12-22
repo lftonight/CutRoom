@@ -1,6 +1,7 @@
-//! Bounded RGBA streaming. MP4 proxies are for playback only; exports render a fresh
-//! RGB lossless source from an immutable project snapshot and use the normal timeline.
+//! Stream one frame at a time. Preview and lossless export have disjoint caches.
 use crate::model::{MediaAsset, MediaKind, Project};
+use crate::motion_cache::{self as cache, active, Cache};
+use crate::motion_jobs::Progress;
 use crate::motion_scene::{self as scene, Scene};
 use anyhow::{ensure, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -71,9 +72,10 @@ pub fn check(p: &Project, s: &Scene) -> Result<()> {
         "Scene too short"
     );
     background(p, s)?;
+
     Ok(())
 }
-fn decoder(ff: &str, p: &Project, s: &Scene, frame: Option<u32>) -> Result<Option<Child>> {
+fn decoder(ff: &str, p: &Project, s: &Scene, first: u32, end: u32) -> Result<Option<Child>> {
     let Some(a) = background(p, s)? else {
         return Ok(None);
     };
@@ -81,12 +83,12 @@ fn decoder(ff: &str, p: &Project, s: &Scene, frame: Option<u32>) -> Result<Optio
     c.args(["-protocol_whitelist", "file,pipe", "-i"])
         .arg(&a.path)
         .args(["-map", "0:v:0", "-an"]);
-    if let Some(n) = frame {
-        c.args(["-vf", &format!("select=eq(n\\,{n})")]);
+    if first > 0 {
+        c.args(["-vf", &format!("trim=start_frame={first}:end_frame={end}")]);
     }
     c.args([
         "-frames:v",
-        &frame.map_or(s.duration_frames, |_| 1).to_string(),
+        &(end - first).to_string(),
         "-fps_mode",
         "passthrough",
         "-f",
@@ -137,7 +139,7 @@ pub async fn png(ff: &str, p: &Project, s: &Scene, f: u32) -> Result<String> {
     check(p, s)?;
     ensure!(f < s.duration_frames, "FRAME_OUT_OF_RANGE");
     let mut buf = vec![0; (s.width * s.height * 4) as usize];
-    let mut d = decoder(ff, p, s, Some(f))?;
+    let mut d = decoder(ff, p, s, f, f + 1)?;
     read(&mut d, &mut buf).await?;
     finish(&mut d).await?;
     scene::draw(s, f, &mut buf)?;
@@ -168,10 +170,34 @@ pub async fn png(ff: &str, p: &Project, s: &Scene, f: u32) -> Result<String> {
     Ok(STANDARD.encode(o.stdout))
 }
 
-pub async fn render(ff: &str, p: &Project, s: &Scene, lossless: bool) -> Result<Temp> {
-    check(p, s)?;
-    let path = Temp(crate::ffmpeg::cache_dir().join(format!("motion-{}.mp4", Uuid::new_v4())));
-    let mut d = decoder(ff, p, s, None)?;
+// A single permit bounds concurrent ffmpeg workers even when an export, user
+// edit and background render race. Queued identical plans reuse completed blocks.
+static RENDERER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+async fn cancellable<T>(
+    f: impl std::future::Future<Output = Result<T>>,
+    progress: &Progress,
+) -> Result<T> {
+    tokio::pin!(f);
+    loop {
+        active(progress)?;
+        tokio::select! {
+            result = &mut f => return result,
+            _ = tokio::time::sleep(std::time::Duration::from_millis(50)) => {}
+        }
+    }
+}
+
+async fn encode(
+    ff: &str,
+    s: &Scene,
+    frames: std::ops::Range<u32>,
+    lossless: bool,
+    d: &mut Option<Child>,
+    output: &Path,
+    progress: &Progress,
+) -> Result<()> {
+    active(progress)?;
     let mut enc = raw(ff, s);
     if lossless {
         enc.args([
@@ -200,20 +226,184 @@ pub async fn render(ff: &str, p: &Project, s: &Scene, lossless: bool) -> Result<
             "15",
         ]);
     }
-    let mut e = enc.arg("-n").arg(&path.0).spawn()?;
-    let mut sink = e.stdin.take().context("Encoder unavailable")?;
-    let mut buf = vec![0; (s.width * s.height * 4) as usize];
-    for f in 0..s.duration_frames {
-        read(&mut d, &mut buf).await?;
-        scene::draw(s, f, &mut buf)?;
-        sink.write_all(&buf)
-            .await
-            .context("ENCODE_FAILED: motion frames")?;
+    // All fragments start with a keyframe. No reordering across fragment
+    // boundaries, including a final fragment containing only a single frame.
+    let mut e = enc
+        .args(["-threads", "3", "-bf", "0", "-n"])
+        .arg(output)
+        .spawn()?;
+    let result = cancellable(
+        async {
+            let mut sink = e.stdin.take().context("Encoder unavailable")?;
+            let mut buf = vec![0; (s.width * s.height * 4) as usize];
+            for f in frames {
+                active(progress)?;
+                read(d, &mut buf).await?;
+                scene::draw(s, f, &mut buf)?;
+                sink.write_all(&buf)
+                    .await
+                    .context("ENCODE_FAILED: motion frames")?;
+            }
+            drop(sink);
+            ensure!(e.wait().await?.success(), "ENCODE_FAILED: scene");
+            Ok(())
+        },
+        progress,
+    )
+    .await;
+    if result.is_err() {
+        let _ = e.kill().await;
     }
-    drop(sink);
-    ensure!(e.wait().await?.success(), "ENCODE_FAILED: scene");
-    finish(&mut d).await?;
-    Ok(path)
+    result
+}
+
+async fn join(
+    ff: &str,
+    s: &Scene,
+    cache: &Cache,
+    chunks: &[cache::Block],
+    output: &Path,
+    progress: &Progress,
+) -> Result<()> {
+    // All paths are generated hex basenames, without project-provided text.
+    let list = cache.temp("ffconcat");
+    let mut body = String::from("ffconcat version 1.0\n");
+    for b in chunks {
+        let seconds = (b.end - b.first) as f64 * s.fps.den as f64 / s.fps.num as f64;
+        body.push_str(&format!("file {}.mp4\nduration {seconds:.9}\n", b.key));
+    }
+    tokio::fs::write(&list.0, body)
+        .await
+        .context("CACHE_FULL: concat index")?;
+    active(progress)?;
+    let mut mux = command(ff)
+        .args([
+            "-protocol_whitelist",
+            "file",
+            "-f",
+            "concat",
+            "-safe",
+            "1",
+            "-i",
+        ])
+        .arg(&list.0)
+        .args([
+            "-map",
+            "0:v:0",
+            "-an",
+            "-c:v",
+            "copy",
+            "-movflags",
+            "+faststart",
+            "-n",
+        ])
+        .arg(output)
+        .spawn()?;
+    let result = cancellable(
+        async {
+            ensure!(
+                mux.wait().await?.success(),
+                "ENCODE_FAILED: concatenate motion blocks"
+            );
+            Ok(())
+        },
+        progress,
+    )
+    .await;
+    if result.is_err() {
+        let _ = mux.kill().await;
+    }
+    result
+}
+
+pub async fn render_tracked(
+    ff: &str,
+    p: &Project,
+    s: &Scene,
+    lossless: bool,
+    progress: &Progress,
+) -> Result<Temp> {
+    let _permit = cancellable(async { Ok(RENDERER.lock().await) }, progress).await?;
+    check(p, s)?;
+    let file = Temp(crate::ffmpeg::cache_dir().join(format!("motion-{}.mp4", Uuid::new_v4())));
+    if !cache::enabled() {
+        let mut d = decoder(ff, p, s, 0, s.duration_frames)?;
+        let result = encode(
+            ff,
+            s,
+            0..s.duration_frames,
+            lossless,
+            &mut d,
+            &file.0,
+            progress,
+        )
+        .await;
+        if result.is_err() {
+            if let Some(child) = &mut d {
+                let _ = child.kill().await;
+            }
+        }
+        result?;
+        finish(&mut d).await?;
+        active(progress)?;
+        progress.block(0, s.duration_frames, false);
+        return Ok(file);
+    }
+    let plate = match background(p, s)? {
+        Some(a) => Some(cache::fingerprint(Path::new(&a.path), progress).await?),
+        None => None,
+    };
+    let store = Cache::open(ff, &p.id, s, plate.as_deref(), lossless, progress).await?;
+    let chunks = store.plan(s, progress).await?;
+    let mut i = 0;
+    while i < chunks.len() {
+        active(progress)?;
+        let b = &chunks[i];
+        if b.hit {
+            progress.block(b.first, b.end, true);
+            i += 1;
+            continue;
+        }
+        // One background decoder per contiguous dirty run, not one per block.
+        let mut j = i + 1;
+        while j < chunks.len() && !chunks[j].hit {
+            j += 1;
+        }
+        let mut d = decoder(ff, p, s, b.first, chunks[j - 1].end)?;
+        let result: Result<()> = async {
+            for part in &chunks[i..j] {
+                let tmp = store.temp("mp4");
+                encode(
+                    ff,
+                    s,
+                    part.first..part.end,
+                    lossless,
+                    &mut d,
+                    &tmp.0,
+                    progress,
+                )
+                .await?;
+                store.publish(part, tmp, progress).await?;
+                progress.block(part.first, part.end, false);
+            }
+            finish(&mut d).await
+        }
+        .await;
+        if let Err(e) = result {
+            if let Some(child) = &mut d {
+                let _ = child.kill().await;
+            }
+            return Err(e);
+        }
+        i = j;
+    }
+    join(ff, s, &store, &chunks, &file.0, progress).await?;
+    active(progress)?;
+    Ok(file)
+}
+
+pub async fn render(ff: &str, p: &Project, s: &Scene, lossless: bool) -> Result<Temp> {
+    render_tracked(ff, p, s, lossless, &Progress::default()).await
 }
 pub fn bind(p: &mut Project, scene: &Scene, path: String) -> Result<()> {
     let asset = MediaAsset {

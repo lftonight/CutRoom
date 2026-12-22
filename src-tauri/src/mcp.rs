@@ -61,6 +61,7 @@ pub struct SharedState {
     pub nvenc_semaphore: Arc<Semaphore>,
     pub session_meta: Arc<Mutex<SessionMeta>>,
     pub active_session_id: Arc<Mutex<String>>,
+    pub(crate) motion_jobs: Arc<crate::motion_jobs::Queue>,
 }
 
 impl SharedState {
@@ -552,7 +553,7 @@ fn check_loopback_headers(headers: &HeaderMap) -> bool {
 }
 
 const MCP_INSTRUCTIONS: &str = "CutRoom is a lightweight native Windows video editor with NVENC hardware export and live Multi-Agent Swarm Cursors. \
-Times are in seconds except the scene tools, which use zero-based frame numbers. Call scene_inspect and pass projectId and projectRev as project_id and expected_rev, scene_create to insert, scene_patch with dry_run=true to preview key changes, then commit with a fresh request ID. Use scene_preview in isolated mode or export for the full composition. Video tracks are V1, V2, ... (higher tracks overlay lower ones for Picture-in-Picture & titles) \
+Times are in seconds except the scene tools, which use zero-based frame numbers. Call scene_inspect and pass projectId and projectRev as project_id and expected_rev, scene_create to insert, scene_patch with dry_run=true to preview key changes, then commit with a fresh request ID. Use scene_preview in isolated mode or export for the full composition. scene_render warms local chunks; scene_job reports progress or cancels by jobId. Video tracks are V1, V2, ... (higher tracks overlay lower ones for Picture-in-Picture & titles) \
 and audio tracks are A1, A2, .... Key capabilities: \
 1) Transitions (26 real FFmpeg xfade presets): call list_transitions + set_transition on clips (dissolve, fadeWhite, wipe, slideLeft, circleOpen, radial, zoomIn, pixelize, hBlur, squeezeH, hlSlice, etc.). \
 2) Camera Motion (15 presets): call list_motions + set_motion (kenBurnsIn, kenBurnsOut, dramaticPush, panLeft/Right/Up/Down, handheld, float, dutchTilt, punchZoomIn, whipZoomOut, shakeImpact, heartbeat, vigPulse), plus add_zoom for screen-recording focus zooms and set_transform + set_mask for rounded/circle PiP. \
@@ -612,6 +613,13 @@ pub fn mcp_tool_definitions() -> Vec<Value> {
             json!({"project_id":{"type":"string"},"expected_rev":{"type":"integer"},"clip_id":{"type":"string"},
                 "frames":{"type":"array","minItems":1,"maxItems":4,"items":{"type":"integer"}},"mode":{"const":"isolated"},"ops":{"type":"array"}}),
             &["project_id","expected_rev","clip_id","frames","mode"],true),
+        tool_def("scene_render", "Warm motion chunks in the current session. Returns jobId without changing clips. Use export to produce a video.",
+            json!({"project_id":{"type":"string"},"expected_rev":{"type":"integer"},"clip_id":{"type":"string"},
+                "quality":{"enum":["proxy","lossless"]}}),
+            &["project_id","expected_rev","clip_id","quality"],false),
+        tool_def("scene_job", "Poll or cancel a motion job by jobId. Only status is read-only. Returns state, progress, cache hits, misses, blocks and errors.",
+            json!({"project_id":{"type":"string"},"job_id":{"type":"string"},"action":{"enum":["status","cancel"]}}),
+            &["project_id","job_id","action"],false),
         tool_def(
             "get_project",
             "Returns sequence settings, tracks (with ducking), clips (with transform/zoom/mask/grade), captions, markers, and playhead.",
@@ -1817,10 +1825,11 @@ async fn mcp_handler(
                     name,
                     "scene_inspect" | "scene_preview" | "export_status" | "get_project" | "list_media" | "list_fonts" | "list_voices" | "list_sfx"
         | "list_motions" | "list_transitions" | "list_looks" | "whisper_status"
-                );
+                ) || (name == "scene_job" && args["action"] == "status");
 
-                // Respect Egolite-style Human Takeover lock on non-readonly tools
-                let human_locked = if !is_readonly_poll && args["_force"].as_bool() != Some(true) {
+                // Scene workers may not circumvent human takeover.
+                let bypass = !name.starts_with("scene_") && args["_force"].as_bool() == Some(true);
+                let human_locked = if !is_readonly_poll && !bypass {
                     let meta = state.session_meta.lock().await;
                     meta.control_mode == "human"
                 } else {
@@ -2060,7 +2069,7 @@ async fn execute_mcp_tool(
     args: Value,
 ) -> Result<Vec<Value>, String> {
     match name {
-        "scene_inspect" | "scene_create" | "scene_patch" | "scene_preview" => {
+        "scene_inspect" | "scene_create" | "scene_patch" | "scene_preview" | "scene_render" | "scene_job" => {
             let v = crate::motion_edit::execute(state, name, &args, false)
                 .await.map_err(|e| format!("{e:#}"))?;
             Ok(text_content(v))
@@ -3220,7 +3229,7 @@ pub async fn start_export_job(state: SharedState, req: ExportRequest) -> Result<
         let jid_prog = jid_bg.clone();
         let state_stage = state_bg.clone();
         let jid_stage = jid_bg.clone();
-        let result = export_project(
+        let result = crate::motion_jobs::NAMESPACE.scope(state_bg.session_id.clone(), export_project(
             &ffmpeg,
             &project,
             &req,
@@ -3263,7 +3272,7 @@ pub async fn start_export_job(state: SharedState, req: ExportRequest) -> Result<
                     st.emit_project_updated();
                 });
             },
-        )
+        ))
         .await;
 
         {

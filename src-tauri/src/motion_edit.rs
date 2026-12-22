@@ -2,6 +2,7 @@
 use crate::{
     mcp::SharedState,
     model::{Clip, ClipKind, Project, TrackKind},
+    motion_jobs::{Spec, NAMESPACE},
     motion_render as render,
     motion_scene::{self as motion, Scene},
 };
@@ -34,6 +35,15 @@ fn replay(s: &crate::model::EditorStore, id: &str, payload: &str) -> Result<Opti
     Ok(None)
 }
 pub async fn execute(state: &SharedState, action: &str, a: &Value, human: bool) -> Result<Value> {
+    let ticket = state.motion_jobs.generation();
+    if action == "scene_job" {
+        let meta = state.session_meta.lock().await;
+        ensure!(
+            a["action"] == "status" || human || meta.control_mode != "human",
+            "HUMAN_CONTROL"
+        );
+        return state.motion_jobs.control(a);
+    }
     if action == "scene_patch" {
         ensure!(a["dry_run"].is_boolean(), "Missing dry_run");
     }
@@ -61,6 +71,8 @@ pub async fn execute(state: &SharedState, action: &str, a: &Value, human: bool) 
                 ensure!(id == &p.id, "REV_CONFLICT");
             }
             let mut v = json!({"projectId":p.id,"projectRev":st.project_rev,"sessionId":state.session_id,"capabilities":["ring","backgroundAssetId","instance","all_refs","isolated"]});
+            v["activeJobs"] = json!(state.motion_jobs.active());
+            v["chunkFrames"] = json!(30);
             if a.get("clip_id").is_some() {
                 let c = clip(p, a)?;
                 v["clipId"] = json!(c.id);
@@ -87,6 +99,40 @@ pub async fn execute(state: &SharedState, action: &str, a: &Value, human: bool) 
     let mut reply =
         json!({"ok":true,"dryRun":dry,"projectId":p.id,"projectRev":rev,"audioChanged":false});
     let (target, cid) = match action {
+        "scene_render" => {
+            let c = clip(&p, a)?;
+            let s = scene(&p, c)?;
+            render::check(&p, &s)?;
+            let lossless = match string(a, "quality")? {
+                "proxy" => false,
+                "lossless" => true,
+                _ => bail!("Invalid scene quality"),
+            };
+            if let Some(running) = state.motion_jobs.active().into_iter().find(|j| {
+                j["action"] == "scene_render"
+                    && j["projectRev"] == rev
+                    && j["projectId"] == p.id
+                    && j["quality"] == a["quality"]
+                    && j["clipId"] == c.id
+            }) {
+                return Ok(running);
+            }
+            let work = state.motion_jobs.reserve(
+                ticket,
+                Spec {
+                    session: &state.session_id,
+                    request: "",
+                    project: &p,
+                    rev,
+                    clip: &c.id,
+                    scene: &s,
+                    human,
+                    lossless,
+                    action: "scene_render",
+                },
+            )?;
+            return Ok(work.warm(state.clone(), ff, p, s));
+        }
         "scene_create" => {
             ensure!(!dry, "Use scene_patch to preview edits");
             let s = if let Some(raw) = a.get("scene") {
@@ -178,6 +224,7 @@ pub async fn execute(state: &SharedState, action: &str, a: &Value, human: bool) 
                     images.push(json!({"frame":n,"localFrame":local,"png":render::png(&ff,&p,&s,local).await?}));
                 }
                 reply["frames"] = json!(images);
+                verify_preview(state, ticket, rev).await?;
                 return Ok(reply);
             }
             ensure!(string(a, "scene_id")? == s.id, "NO_TARGET: wrong scene");
@@ -226,6 +273,9 @@ pub async fn execute(state: &SharedState, action: &str, a: &Value, human: bool) 
             reply["changedClips"] = json!(clips);
             reply["timelineFrames"] = json!(timeline);
             reply["localFrames"] = json!(range.into_iter().collect::<Vec<_>>());
+            reply["dirtyChunks"] = json!(range
+                .map(|(lo, hi)| (lo / 30..hi.div_ceil(30)).collect::<Vec<_>>())
+                .unwrap_or_default());
             reply["clipId"] = json!(cid);
             let keys = &s.layers[0].keys;
             let mut diff = Vec::new();
@@ -249,6 +299,7 @@ pub async fn execute(state: &SharedState, action: &str, a: &Value, human: bool) 
                 reply["beforePng"] = json!(render::png(&ff, &p, &original, f).await?);
                 reply["afterPng"] = json!(render::png(&ff, &p, &s, f).await?);
                 reply["localFrame"] = json!(f);
+                verify_preview(state, ticket, rev).await?;
                 return Ok(reply);
             }
             if range.is_none() {
@@ -267,34 +318,66 @@ pub async fn execute(state: &SharedState, action: &str, a: &Value, human: bool) 
         _ => bail!("Unknown motion action"),
     };
     motion::put_scene(&mut p, &target)?;
-    let proxy = render::render(&ff, &p, &target, false).await?;
+    let work = state.motion_jobs.reserve(
+        ticket,
+        Spec {
+            session: &state.session_id,
+            request,
+            project: &p,
+            rev,
+            clip: &cid,
+            scene: &target,
+            human,
+            lossless: false,
+            action: if action == "scene_create" {
+                "scene_create"
+            } else {
+                "scene_patch"
+            },
+        },
+    )?;
+    let proxy = match work.render(state, &ff, &p, &target).await {
+        Ok(proxy) => proxy,
+        Err(e) => {
+            let st = state.store.lock().await;
+            if let Some(v) = replay(&st, request, &payload)? {
+                return Ok(v);
+            }
+            return Err(e);
+        }
+    };
+    work.annotate(&mut reply);
     render::bind(&mut p, &target, proxy.0.to_string_lossy().into_owned())?;
     {
         let meta = state.session_meta.lock().await;
-        ensure!(human || meta.control_mode != "human", "HUMAN_CONTROL");
         let mut st = state.store.lock().await;
         if let Some(v) = replay(&st, request, &payload)? {
             return Ok(v);
         }
-        ensure!(
-            st.project_rev == rev && st.project.id == p.id,
-            "REV_CONFLICT"
-        );
-        p.file_path = st.project.file_path.clone();
-        st.push_undo();
-        st.project = p;
-        proxy.keep();
-        reply["clipId"] = json!(cid);
-        reply["sceneId"] = json!(target.id);
-        reply["projectRev"] = json!(st.project_rev);
-        if st.scene_requests.len() >= 64 {
-            st.scene_requests.pop_front();
-        }
-        st.scene_requests
-            .push_back((request.into(), payload, reply.clone()));
+        let project_id = st.project.id.clone();
+        work.commit(st.project_rev, &project_id, &meta.control_mode, || {
+            p.file_path = st.project.file_path.clone();
+            st.push_undo();
+            st.project = p;
+            proxy.keep();
+            reply["clipId"] = json!(cid);
+            reply["sceneId"] = json!(target.id);
+            reply["projectRev"] = json!(st.project_rev);
+            if st.scene_requests.len() >= 64 {
+                st.scene_requests.pop_front();
+            }
+            st.scene_requests
+                .push_back((request.into(), payload, reply.clone()));
+        })?;
     }
     state.emit_project_updated();
     Ok(reply)
+}
+
+async fn verify_preview(state: &SharedState, ticket: u64, rev: u64) -> Result<()> {
+    ensure!(state.store.lock().await.project_rev == rev, "REV_CONFLICT");
+    ensure!(state.motion_jobs.generation() == ticket, "STALE_JOB");
+    Ok(())
 }
 
 // A save never rewrites the active document into the legacy format. Serializing saves
@@ -347,6 +430,23 @@ pub async fn save(state: &SharedState, path: &str, flat: bool) -> Result<(), Str
 
 pub async fn restore(state: &SharedState, p: &mut Project) -> Result<(), String> {
     if p.clips.iter().any(|c| c.scene_id.is_some()) {
+        // Resolve relocated project media from its own inputs directory only.
+        // Never turn an arbitrary cache file into an authored source.
+        if let Some(base) = p.file_path.as_deref().and_then(|s| std::path::Path::new(s).parent()) {
+            let folder = base.join("inputs");
+            for a in &mut p.assets {
+                if a.notes.as_deref() == Some("CutRoom motion proxy") { continue; }
+                let path = std::path::Path::new(&a.path);
+                if path.is_file() || !path.parent().is_some_and(|v| v.ends_with("inputs")) { continue; }
+                if let Some(name) = path.file_name() {
+                    let candidate = folder.join(name);
+                    if candidate.is_file() {
+                        a.path = candidate.to_string_lossy().into_owned();
+                        a.thumb_path = None;
+                    }
+                }
+            }
+        }
         let ff = state
             .store
             .lock()
@@ -355,7 +455,8 @@ pub async fn restore(state: &SharedState, p: &mut Project) -> Result<(), String>
             .ffmpeg_path
             .clone()
             .ok_or("FFmpeg not found")?;
-        render::materialize(&ff, p, false)
+        NAMESPACE
+            .scope(state.session_id.clone(), render::materialize(&ff, p, false))
             .await
             .map_err(|e| format!("{e:#}"))?;
     }
