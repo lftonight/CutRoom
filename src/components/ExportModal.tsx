@@ -1,10 +1,15 @@
 import React, { useState } from "react";
+import { listen } from "@tauri-apps/api/event";
+import { inspect, motionError, run } from "./MotionWork";
+import type { Snapshot } from "../types";
 import { save } from "@tauri-apps/plugin-dialog";
 import { CheckCircle2, FolderOpen, Rocket, Square, X, AlertTriangle } from "lucide-react";
 import { ExportJobStatus, ExportRequest, Project, RuntimeInfo } from "../types";
 import { useI18n } from "../i18n";
 
 interface ExportModalProps {
+  sessionId: string;
+  onReframed: (snap: Snapshot, shots: number, warnings: number) => void;
   project: Project;
   runtime: RuntimeInfo;
   activeJob: ExportJobStatus | null;
@@ -15,6 +20,8 @@ interface ExportModalProps {
 }
 
 export const ExportModal: React.FC<ExportModalProps> = ({
+  sessionId,
+  onReframed,
   project,
   runtime,
   activeJob,
@@ -23,11 +30,21 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   onCancelExport,
   onOpenInExplorer,
 }) => {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
+  const cn = lang === "zh";
   const native34 = project.width > 0 && project.width * 4 === project.height * 3;
-  const [shape, setShape] = useState<ExportRequest["shape"]>(native34 ? "portrait34" : "original");
+  const native916 = project.width > 0 && project.width * 16 === project.height * 9;
+  const [shape, setShape] = useState<ExportRequest["shape"]>(native34 ? "portrait34" : native916 ? "vertical" : "original");
   // The 3:4 preset takes a short edge. Original size takes the canvas height.
-  const [height, setHeight] = useState<number>(native34 ? project.width : project.height || 1080);
+  const [height, setHeight] = useState<number>(native34 || native916 ? project.width : project.height || 1080);
+  const [auto, setAuto] = useState(true);
+  const [request, setRequest] = useState("");
+  const [progress, setProgress] = useState({ done: 0, total: 0 });
+  const portrait = shape === "portrait34" || shape === "vertical";
+  const canReframe = portrait && project.width > project.height && project.clips.some(c => c.kind !== "audio");
+  const applying = !!request;
+  const reframe = (canReframe && auto) || applying;
+  const pixels = (w: number) => w + " × " + (2 * Math.round(w * (shape === "portrait34" ? 2 / 3 : 8 / 9)));
   const [format, setFormat] = useState<NonNullable<ExportRequest["format"]>>("mp4");
   const [codec, setCodec] = useState<ExportRequest["codec"]>(
     runtime.nvencH264 ? "h264_nvenc" : "libx264"
@@ -97,9 +114,43 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     }
   };
 
-  const isRunning = activeJob?.state === "running" || activeJob?.state === "queued";
+  const isRunning = applying || activeJob?.state === "running" || activeJob?.state === "queued";
+  const createPortrait = async () => {
+    setError(null);
+    const id = crypto.randomUUID();
+    setRequest(id);
+    setProgress({ done: 0, total: 0 });
+    let stop: (() => void) | undefined;
+    try {
+      stop = await listen<{request: string; done: number; total: number}>("reframe-progress", ({payload}) => {
+        if (payload.request === id) setProgress(payload);
+      });
+      const rev = await inspect(sessionId, project.id);
+      const result = await run<{ snapshot: Snapshot; shots: number; plan: {analysisFallback?: boolean}[] }>(
+        sessionId, "auto_reframe", {
+          request_id: id, project_id: project.id, expected_rev: rev.projectRev,
+          shape: shape === "portrait34" ? "3:4" : "9:16", width: height, dry_run: false,
+        });
+      onReframed(result.snapshot, result.shots, result.plan.filter(x => x.analysisFallback).length);
+    } catch (e) {
+      setError(motionError(e, t));
+    } finally {
+      stop?.();
+      setRequest("");
+      setCancelling(false);
+    }
+  };
 
   const handleCancelClick = async () => {
+    if (request) {
+      setCancelling(true);
+      try {
+        await run(sessionId, "cancel_reframe", {request_id: request});
+      } catch {
+        setCancelling(false);
+      }
+      return;
+    }
     if (!activeJob || !isRunning || cancelling) return;
     setCancelling(true);
     try {
@@ -113,7 +164,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 
   return (
     <div className="modal-backdrop" onClick={isRunning ? undefined : onClose}>
-      <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+      <div className="modal-card export-card" role="dialog" aria-modal="true" aria-label={t.exportModalTitle} onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
           <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
             <Rocket size={16} color="var(--accent)" />
@@ -149,8 +200,12 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   className={`look-chip ${shape === o.v ? "active" : ""}`}
                   aria-pressed={shape === o.v}
                   onClick={() => {
-                    if (native34 && shape === "original" && o.v === "portrait34") setHeight(project.width);
-                    if (native34 && shape === "portrait34" && o.v === "original") setHeight(project.height);
+                    const nextPortrait = o.v === "portrait34" || o.v === "vertical";
+                    if (nextPortrait && !portrait) {
+                      const width = Math.min(project.width, project.height);
+                      setHeight([720, 1080, 1440, 2160].includes(width) ? width : 1080);
+                    } else if (!nextPortrait && portrait) setHeight(project.height);
+                    setError(null);
                     setShape(o.v);
                   }}
                   disabled={isRunning}
@@ -164,7 +219,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           <div className="field">
             <div className="field-row">
               <span>{t.resolution}</span>
-              {shape === "portrait34" && <span className="tabular">{height} × {2 * Math.round(height * 2 / 3)}</span>}
+              {portrait && <span className="tabular">{pixels(height)}</span>}
             </div>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 6 }}>
               {[720, 1080, 1440, 2160].map((h) => (
@@ -175,13 +230,32 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   onClick={() => setHeight(h)}
                   disabled={isRunning}
                 >
-                  {shape === "portrait34" ? `${h} × ${2 * Math.round(h * 2 / 3)}` :
+                  {portrait ? pixels(h) :
                       h === 2160 ? "4K 2160p" : h === 1440 ? "2K 1440p" : `${h}p`}
                 </button>
               ))}
             </div>
           </div>
 
+          {(canReframe || applying) && (
+            <section className="portrait-options">
+              <label>
+                <input type="checkbox" checked={auto} onChange={e => setAuto(e.target.checked)}
+                  disabled={isRunning} data-reframe="enabled" />
+                {cn ? "逐镜自动构图" : "Auto reframe by shot"}
+              </label>
+              <div role="status">
+                {applying ? (cn ? "正在分析并重排镜头" : "Analyzing and composing shots") +
+                  (progress.total ? ` · ${progress.done} / ${progress.total}` : "…") :
+                  auto ? (cn ? "生成可编辑的竖版副本，保留音乐和拍点。检查画面后再导出。" :
+                    "Create an editable portrait copy with the same music and beats. Review before exporting.") :
+                    (cn ? "直接导出所选尺寸，沿用原构图。" : "Export at the selected size using the existing composition.")}
+              </div>
+              {applying && <progress aria-label={cn ? "构图进度" : "Reframing progress"}
+                max={progress.total || 1} value={progress.total ? progress.done : undefined} />}
+            </section>
+          )}
+          {!reframe && <>
           <div className="field">
             <div className="field-row">
               <span>{t.containerFormat}</span>
@@ -303,8 +377,10 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             </label>
           )}
 
+          </>}
           {error && (
             <div
+              role="alert"
               style={{
                 marginTop: 12,
                 padding: 10,
@@ -323,7 +399,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             </div>
           )}
 
-          {activeJob && (
+          {!reframe && activeJob && (
             <div
               style={{
                 marginTop: 14,
@@ -415,7 +491,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               disabled={cancelling}
             >
               <Square size={11} />
-              <span>{t.cancelExport}</span>
+              <span>{applying ? (cn ? "取消构图" : "Cancel reframing") : t.cancelExport}</span>
             </button>
           ) : (
             <button className="btn" onClick={onClose}>
@@ -424,11 +500,12 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           )}
           <button
             className="btn btn-primary"
-            onClick={handleExportClick}
+            data-reframe={reframe ? "apply" : "export"}
+            onClick={reframe ? createPortrait : handleExportClick}
             disabled={isRunning || submitting}
           >
             <Rocket size={13} />
-            <span>{isRunning ? t.exportingBtn : t.startExportBtn}</span>
+            <span>{reframe ? (cn ? "生成竖版副本" : "Create portrait copy") : isRunning ? t.exportingBtn : t.startExportBtn}</span>
           </button>
         </div>
       </div>

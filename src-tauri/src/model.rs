@@ -203,6 +203,14 @@ pub struct ZoomMove {
     pub focus_y: f64,
 }
 
+/// Subject coordinates in the original media, not the cropped frame.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct Reframe {
+    pub x: f64,
+    pub y: f64,
+    pub protect: bool,
+}
+
 /// Static spatial transform (PiP scale/position/rotation) + animated zoom keyframes
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -217,6 +225,8 @@ pub struct ClipTransform {
     pub rotation: f64, // degrees -180 .. 180
     #[serde(default)]
     pub zoom_moves: Vec<ZoomMove>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reframe: Option<Reframe>,
 }
 
 impl Default for ClipTransform {
@@ -227,6 +237,7 @@ impl Default for ClipTransform {
             y: 0.0,
             rotation: 0.0,
             zoom_moves: Vec::new(),
+            reframe: None,
         }
     }
 }
@@ -238,6 +249,7 @@ impl ClipTransform {
             && self.y.abs() < 1e-4
             && self.rotation.abs() < 1e-4
             && self.zoom_moves.is_empty()
+            && self.reframe.is_none()
     }
 }
 
@@ -1799,6 +1811,10 @@ impl EditorStore {
                 tf.x = tf.x.clamp(-1.0, 1.0);
                 tf.y = tf.y.clamp(-1.0, 1.0);
                 tf.rotation = tf.rotation.clamp(-180.0, 180.0);
+                if let Some(f) = &mut tf.reframe {
+                    f.x = f.x.clamp(0., 1.);
+                    f.y = f.y.clamp(0., 1.);
+                }
                 if tf.is_identity() {
                     None
                 } else {

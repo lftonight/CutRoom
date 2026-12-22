@@ -1,4 +1,4 @@
-# CutRoom AI Agent Automation Guide (53 MCP Tools + Multi-Session Concurrency)
+# CutRoom AI Agent Automation Guide
 
 **English** | [简体中文](AGENT_GUIDE.zh-CN.md)
 
@@ -122,9 +122,23 @@ def cutroom(tool_name: str, args: dict | None = None):
 
 ---
 
-## 4. Complete 53-Tool Reference
+<a id="auto-reframe"></a>
 
-> All timestamps are in **seconds**. For concurrent multi-agent isolation, send MCP calls to `POST /mcp?session=<id>` (or header `X-CutRoom-Session: <id>` / argument `_session`). Unknown session IDs auto-create a fresh isolated workspace tab.
+## 4. Create a portrait copy from a landscape edit
+
+Call `scene_inspect` in the same session. Substitute its `projectId` and `projectRev` for the example values below. Use `tools/list` to check which tools your running build supports.
+
+```json
+{"name":"auto_reframe","arguments":{"project_id":"PROJECT_ID","expected_rev":7,"request_id":"plan-001","shape":"3:4","width":1080,"dry_run":true}}
+```
+
+- Choose `3:4` or `9:16` for `shape`. Supported widths are 720, 1080 (default), 1440 and 2160. A dry run returns `shots` and `plan`. An `analysisFallback` value of `true` means sampling failed and the full frame is kept. For a still preview, pass a motion clip’s `preview_clip_id` and a zero-based `preview_frame` during the dry run.
+- Apply with a fresh, unique `request_id` and `dry_run` set to `false`. Use `save_project` with a new path when the operation completes. On `REV_CONFLICT`, read the latest revision and plan again.
+- To cancel an active request, call `cancel_reframe` concurrently with the same `request_id`. Immediately after the copy opens, use `history` with `{"action":"undo"}` to restore the landscape edit. Run [test-reframe.py](../scripts/test-reframe.py) to generate test footage locally and check both aspect ratios.
+
+### Time units and sessions
+
+> Timeline positions use seconds. Motion scenes use zero-based frames and beats use sample positions at 48 kHz. For concurrent multi-agent isolation, send MCP calls to `POST /mcp?session=<id>` (or header `X-CutRoom-Session: <id>` / argument `_session`). Unknown session IDs auto-create a fresh isolated workspace tab.
 
 ### Studio Multi-Session Concurrency (3)
 - `create_session(session_id?, name?, agent_name?, color?, activate?)` — Create a fully isolated workspace tab and return its dedicated `mcp_endpoint`

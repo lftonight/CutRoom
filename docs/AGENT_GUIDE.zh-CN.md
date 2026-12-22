@@ -1,4 +1,4 @@
-# CutRoom AI Agent 自动化调用手册（53 个 MCP 工具 + 多会话并发）
+# CutRoom AI Agent 自动化调用手册
 
 [English](AGENT_GUIDE.md) | **简体中文**
 
@@ -122,9 +122,23 @@ def cutroom(tool_name: str, args: dict | None = None):
 
 ---
 
-## 4. 全部 53 个 MCP 工具速查表
+<a id="auto-reframe"></a>
 
-> 所有时间单位为 **秒**。多 Agent 并发隔离只需将请求发到 `POST /mcp?session=<id>`（或传 `X-CutRoom-Session` 请求头 / `_session` 参数），系统会自动创建独立隔离工作区并显示在顶部多标签栏与并发监控墙中。
+## 4. 从横版工程生成竖版副本
+
+在同一会话调用 `scene_inspect`，把返回的 `projectId` 和 `projectRev` 分别填入下例。用 `tools/list` 核对当前运行版本支持的工具。
+
+```json
+{"name":"auto_reframe","arguments":{"project_id":"PROJECT_ID","expected_rev":7,"request_id":"plan-001","shape":"3:4","width":1080,"dry_run":true}}
+```
+
+- `shape` 可选 `3:4` 或 `9:16`，`width` 支持 720、1080（默认）、1440、2160。预检返回 `shots` 和 `plan`，其中 `analysisFallback` 为真表示素材抽帧分析失败，改用全图。预检时可传入动效片段的 `preview_clip_id` 和从零开始的 `preview_frame` 获取单帧预览。
+- 确认方案后，换一个唯一的 `request_id` 并设置 `dry_run` 为 `false`。完成后用 `save_project` 保存到新路径。遇到 `REV_CONFLICT` 时重新读取工程并预检。
+- 运行中可并发调用 `cancel_reframe` 并传入本次的 `request_id`。若已生成副本，可立即调用 `history`，参数为 `{"action":"undo"}`。用 [test-reframe.py](../scripts/test-reframe.py) 可在本机合成横片并验证两种比例。
+
+### 时间单位与会话
+
+> 时间线位置以秒计，动效场景使用从零开始的帧号，音乐拍点使用 48 kHz 采样位置。多 Agent 并发隔离只需将请求发到 `POST /mcp?session=<id>`（或传 `X-CutRoom-Session` 请求头 / `_session` 参数），系统会自动创建独立隔离工作区并显示在顶部多标签栏与并发监控墙中。
 
 ### ⓪ 多开并发会话管理（3 个）
 - `create_session(session_id?, name?, agent_name?, color?, activate?)` — 创建独立并发工作区并返回专属 `mcp_endpoint`

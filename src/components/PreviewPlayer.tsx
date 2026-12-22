@@ -25,6 +25,7 @@ import {
   resolveFontFamily,
 } from "../types";
 import { useI18n } from "../i18n";
+import { mediaPosition } from "./Reframe";
 
 interface PreviewPlayerProps {
   project: Project;
@@ -196,7 +197,9 @@ function computeTextAnimation(
   anim: TextAnimation,
   rel: number,
   dur: number,
-  text: string
+  text: string,
+  canvas: Project,
+  caption = false
 ): { opacity: number; transform: string; visibleText: string } {
   const enter = Math.min(0.35, dur * 0.4);
   const exit = Math.min(0.25, dur * 0.3);
@@ -217,18 +220,18 @@ function computeTextAnimation(
     };
   }
   if (anim === "slideUp") {
-    const dy = (1 - easeOut) * 28;
+    const dy = (1 - easeOut) * (caption ? 32 : 44) * 100 / canvas.height;
     return {
       opacity: Math.min(pIn, pOut),
-      transform: `translateY(${dy.toFixed(1)}px)`,
+      transform: `translateY(${dy.toFixed(3)}cqh)`,
       visibleText: text,
     };
   }
   if (anim === "slideLeft") {
-    const dx = (1 - easeOut) * 44;
+    const dx = (1 - easeOut) * (caption ? 60 : 75) * 100 / canvas.width;
     return {
       opacity: Math.min(pIn, pOut),
-      transform: `translateX(${dx.toFixed(1)}px)`,
+      transform: `translateX(${dx.toFixed(3)}cqw)`,
       visibleText: text,
     };
   }
@@ -244,6 +247,49 @@ function computeTextAnimation(
   return { opacity: 1, transform: "", visibleText: text };
 }
 
+const softBackdrop: React.CSSProperties = {
+  position: "absolute", inset: 0, width: "100%", height: "100%",
+  objectFit: "cover", transform: "scale(1.18)", filter: "blur(2.2cqmin)", pointerEvents: "none",
+};
+
+/** A tiny copy of the decoded frame keeps the background and foreground in sync. */
+function useVideoBackdrop(ref: React.RefObject<HTMLVideoElement | null>, enabled: boolean, url: string) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    const surface = canvas.current;
+    const ctx = surface?.getContext("2d");
+    if (!enabled || !el || !surface || !ctx) return;
+    const paint = () => {
+      if (!el.videoWidth || !el.videoHeight || el.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
+      const scale = Math.min(1, 480 / Math.max(el.videoWidth, el.videoHeight));
+      const w = Math.max(1, Math.round(el.videoWidth * scale));
+      const h = Math.max(1, Math.round(el.videoHeight * scale));
+      if (surface.width !== w || surface.height !== h) {
+        surface.width = w;
+        surface.height = h;
+      }
+      ctx.drawImage(el, 0, 0, w, h);
+    };
+    let handle: number | undefined;
+    const repaint = () => {
+      paint();
+      handle = el.requestVideoFrameCallback?.(repaint);
+    };
+    repaint();
+    el.addEventListener("seeked", paint);
+    el.addEventListener("loadeddata", paint);
+    if (handle === undefined) el.addEventListener("timeupdate", paint);
+    return () => {
+      if (handle !== undefined) el.cancelVideoFrameCallback(handle);
+      el.removeEventListener("seeked", paint);
+      el.removeEventListener("loadeddata", paint);
+      el.removeEventListener("timeupdate", paint);
+    };
+  }, [ref, enabled, url]);
+  return canvas;
+}
+
 /** Individual hardware-decoded video layer (allows true multi-track PiP!) */
 const VideoLayerElement: React.FC<{
   clip: Clip;
@@ -251,9 +297,9 @@ const VideoLayerElement: React.FC<{
   mediaUrl: string;
   playhead: number;
   isPlaying: boolean;
-  filterCss: string;
-  zoomStyle: React.CSSProperties;
-}> = ({ clip, mediaUrl, playhead, isPlaying, filterCss, zoomStyle, beatSync }) => {
+  mediaStyle: React.CSSProperties;
+  protect: boolean;
+}> = ({ clip, mediaUrl, playhead, isPlaying, mediaStyle, protect, beatSync }) => {
   const ref = useRef<HTMLVideoElement | null>(null);
   const loadedUrl = useRef<string>("");
 
@@ -273,7 +319,7 @@ const VideoLayerElement: React.FC<{
     const drift = Math.abs(el.currentTime - desired);
     if (!isPlaying) {
       if (!el.paused) el.pause();
-      if (clip.sceneId && el.readyState < HTMLMediaElement.HAVE_METADATA) {
+      if (el.readyState < HTMLMediaElement.HAVE_METADATA) {
         // A freshly rendered proxy may not yet be seekable at the edited key.
         const seekKey = () => { el.currentTime = desired; };
         el.addEventListener("loadedmetadata", seekKey, { once: true });
@@ -298,20 +344,12 @@ const VideoLayerElement: React.FC<{
     }
   }, [clip, mediaUrl, playhead, isPlaying, beatSync]);
 
+  const backdrop = useVideoBackdrop(ref, protect, mediaUrl);
   return (
-    <video
-      ref={ref}
-      muted
-      playsInline
-      preload="auto"
-      style={{
-        width: "100%",
-        height: "100%",
-        objectFit: "cover",
-        filter: filterCss,
-        ...zoomStyle,
-      }}
-    />
+    <>
+      {protect && <canvas ref={backdrop} style={softBackdrop} aria-hidden />}
+      <video ref={ref} muted playsInline preload="auto" style={mediaStyle} />
+    </>
   );
 };
 
@@ -490,6 +528,7 @@ export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
           onClick={handleStageClick}
           style={{
             aspectRatio: `${project.width} / ${project.height}`,
+            containerType: "size",
             width: `min(100cqw, calc(100cqh * ${aspectRatio.toFixed(4)}))`,
             height: `min(100cqh, calc(100cqw / ${aspectRatio.toFixed(4)}))`,
             cursor: pickingFocus ? "crosshair" : "default",
@@ -522,6 +561,8 @@ export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
 
             const mask = clip.mask?.enabled ? clip.mask : null;
             const isCircle = mask?.shape === "circle";
+            const squareX = isCircle ? Math.min(1, 1 / aspectRatio) : 1;
+            const squareY = isCircle ? Math.min(1, aspectRatio) : 1;
             const borderRadius = isCircle
               ? "50%"
               : mask?.shape === "rounded"
@@ -556,19 +597,24 @@ export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
             const mediaUrl = clip.assetId
               ? `${runtime.mediaBaseUrl}/media/${clip.assetId}`
               : "";
+            const asset = project.assets.find(a => a.id === clip.assetId);
+            const protect = !clip.sceneId && !!tf?.reframe?.protect;
+            const mediaStyle: React.CSSProperties = {
+              position: "absolute", inset: 0, width: "100%", height: "100%",
+              objectFit: protect ? "contain" : "cover",
+              objectPosition: clip.sceneId ? "50% 50%" : mediaPosition(clip, asset, aspectRatio),
+            };
 
             return (
               <div
                 key={clip.id}
                 style={{
                   position: "absolute",
-                  left: "50%",
-                  top: "50%",
-                  width: isCircle
-                    ? `${staticScale * (100 / Math.max(1, aspectRatio))}%`
-                    : `${staticScale * 100}%`,
-                  height: `${staticScale * 100}%`,
-                  transform: `translate(calc(-50% + ${posX}%), calc(-50% + ${posY}%)) rotate(${rot}deg) ${trFx.extraTransform ?? ""}`,
+                  left: `${50 + posX}%`,
+                  top: `${50 + posY}%`,
+                  width: `${staticScale * 100 * squareX}%`,
+                  height: `${staticScale * 100 * squareY}%`,
+                  transform: `translate(-50%, -50%) rotate(${rot}deg) ${trFx.extraTransform ?? ""}`,
                   overflow: "hidden",
                   borderRadius,
                   border:
@@ -584,30 +630,31 @@ export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                   zIndex: idx + 1,
                 }}
               >
-                {clip.kind === "video" && (
-                  <VideoLayerElement
-                    beatSync={!!project.beats?.length}
-                    key={clip.sceneId ? clip.assetId : undefined}
-                    clip={clip}
-                    mediaUrl={mediaUrl}
-                    playhead={playhead}
-                    isPlaying={isPlaying}
-                    filterCss={filterCss}
-                    zoomStyle={zoomStyle}
-                  />
-                )}
-                {clip.kind === "image" && mediaUrl && (
-                  <img
-                    src={mediaUrl}
-                    alt={clip.name}
-                    style={{
-                      width: "100%",
-                      height: "100%",
-                      objectFit: "cover",
-                      filter: filterCss,
-                      ...zoomStyle,
-                    }}
-                  />
+                {(clip.kind === "video" || clip.kind === "image") && mediaUrl && (
+                  <div style={{
+                    width: `${100 / squareX}%`, height: `${100 / squareY}%`,
+                    left: `${50 - 50 / squareX}%`, top: `${50 - 50 / squareY}%`,
+                    position: "absolute", overflow: "hidden",
+                    containerType: "size", filter: filterCss, ...zoomStyle,
+                  }}>
+                    {clip.kind === "video" ? (
+                      <VideoLayerElement
+                        beatSync={!!project.beats?.length}
+                        key={clip.sceneId ? clip.assetId : undefined}
+                        clip={clip}
+                        mediaUrl={mediaUrl}
+                        playhead={playhead}
+                        isPlaying={isPlaying}
+                        mediaStyle={mediaStyle}
+                        protect={protect}
+                      />
+                    ) : (
+                      <>
+                        {protect && <img src={mediaUrl} alt="" style={softBackdrop} />}
+                        <img src={mediaUrl} alt={clip.name} style={mediaStyle} />
+                      </>
+                    )}
+                  </div>
                 )}
                 {clip.kind === "solid" && (
                   <div
@@ -671,28 +718,32 @@ export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
               st.animation || "none",
               rel,
               tClip.duration,
-              st.text
+              st.text,
+              project
             );
             const op = computeClipFadeOpacity(tClip, playhead) * anim.opacity;
+            // drawtext uses (canvas - text bounds) * anchor on each axis.
+            const x = Math.max(0, Math.min(1, st.x)) * 100;
+            const y = Math.max(0, Math.min(1, st.y)) * 100;
+            const fontPx = Math.max(16, Math.round(st.fontSize * project.height / 1080));
             return (
               <div
                 key={tClip.id}
                 style={{
                   position: "absolute",
-                  left: `${st.x * 100}%`,
-                  top: `${st.y * 100}%`,
-                  transform: `translate(-50%, -50%) ${anim.transform}`,
+                  left: `${x}%`,
+                  top: `${y}%`,
+                  transform: `translate(-${x}%, -${y}%) ${anim.transform}`,
                   color: st.color,
                   fontFamily: resolveFontFamily(fonts, st.fontId),
-                  fontSize: `${Math.max(14, st.fontSize * 0.46)}px`,
+                  fontSize: `${100 * fontPx / project.height}cqh`,
                   fontWeight: st.bold ? 700 : 400,
                   opacity: op,
-                  textAlign: "center",
-                  whiteSpace: "pre-wrap",
+                  whiteSpace: "pre",
+                  lineHeight: 1.12,
                   pointerEvents: "none",
                   zIndex: 40,
-                  padding: st.bgBox ? "6px 14px" : undefined,
-                  borderRadius: st.bgBox ? 8 : undefined,
+                  boxShadow: st.bgBox ? `0 0 0 ${1400 / project.height}cqh ${st.bgColor}b0` : undefined,
                   background: st.bgBox ? `${st.bgColor}b0` : undefined,
                   textShadow: [
                     st.outline
@@ -718,8 +769,12 @@ export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
               cs.animation || "fade",
               rel,
               dur,
-              activeCaption.text
+              activeCaption.text,
+              project,
+              true
             );
+            const centered = cs.animation === "slideUp" || cs.animation === "slideLeft";
+            const fontPx = Math.max(18, Math.round(cs.fontSize * project.height / 1080));
             const bgAlphaHex = Math.round(
               Math.max(0, Math.min(1, cs.bgOpacity)) * 255
             )
@@ -730,10 +785,11 @@ export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                 style={{
                   position: "absolute",
                   left: "50%",
-                  top: `${cs.y * 100}%`,
-                  transform: `translate(-50%, -50%) ${anim.transform}`,
-                  maxWidth: "88%",
-                  padding: cs.bgOpacity > 0.02 ? "5px 14px" : "2px 6px",
+                  top: `${Math.max(0.1, Math.min(0.96, cs.y)) * 100}%`,
+                  transform: `translate(-50%, ${centered ? "-50%" : "-100%"}) ${anim.transform}`,
+                  maxWidth: `calc(100% - ${9600 / project.width}cqw)`,
+                  width: "max-content", whiteSpace: "pre-wrap", overflowWrap: "anywhere",
+                  padding: cs.bgOpacity > 0.02 ? `${1000 / project.height}cqh` : undefined,
                   borderRadius: 8,
                   background:
                     cs.bgOpacity > 0.02
@@ -741,7 +797,7 @@ export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                       : "transparent",
                   color: cs.color,
                   fontFamily: resolveFontFamily(fonts, cs.fontId),
-                  fontSize: `${Math.max(13, cs.fontSize * 0.42)}px`,
+                  fontSize: `${100 * fontPx / project.height}cqh`,
                   fontWeight: 700,
                   textAlign: "center",
                   lineHeight: 1.35,

@@ -51,6 +51,7 @@ import {
   WhisperInfo,
 } from "../types";
 import { useI18n } from "../i18n";
+import { ReframeControls } from "./Reframe";
 
 interface InspectorProps {
   project: Project;
@@ -293,6 +294,11 @@ export const Inspector: React.FC<InspectorProps> = ({
 
   const grade: ColorGrade = selectedClip?.grade ?? DEFAULT_GRADE;
   const tf: ClipTransform = selectedClip?.transform ?? DEFAULT_TRANSFORM;
+  const resetPlacement = () => {
+    if (!selectedClip) return;
+    onSetTransform(selectedClip.id, tf.reframe ? { ...DEFAULT_TRANSFORM, reframe: tf.reframe } : null);
+    onSetMask(selectedClip.id, null);
+  };
   const mask: ClipMask = selectedClip?.mask ?? DEFAULT_MASK;
   const clipMotion: ClipMotion | null = selectedClip?.motion ?? null;
   const isVisualSelected =
@@ -1544,6 +1550,9 @@ export const Inspector: React.FC<InspectorProps> = ({
             </div>
 
             {sceneEditor}
+            {!selectedClip.sceneId && (selectedClip.kind === "video" || selectedClip.kind === "image") && (
+              <ReframeControls project={project} clip={selectedClip} apply={onSetTransform} />
+            )}
 
             {/* FADE (Editroom-style top section) */}
             <div className="section-title">{t.fadeSection}</div>
@@ -1776,10 +1785,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                   <button
                     className="pill"
                     style={{ cursor: "pointer" }}
-                    onClick={() => {
-                      onSetTransform(selectedClip.id, null);
-                      onSetMask(selectedClip.id, null);
-                    }}
+                    onClick={resetPlacement}
                   >
                     {t.reset}
                   </button>
@@ -1789,10 +1795,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 5, marginBottom: 8 }}>
                   <button
                     className="look-chip"
-                    onClick={() => {
-                      onSetTransform(selectedClip.id, null);
-                      onSetMask(selectedClip.id, null);
-                    }}
+                    onClick={resetPlacement}
                   >
                     {t.pipFull}
                   </button>

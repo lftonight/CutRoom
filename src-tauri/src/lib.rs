@@ -9,6 +9,9 @@ mod motion_jobs;
 mod motion_cache;
 mod motion_graphics;
 mod motion_edit;
+mod reframe;
+mod reframe_focus;
+mod reframe_scene;
 pub mod session;
 pub mod sfx;
 pub mod tts;
@@ -202,12 +205,14 @@ async fn motion_action(
     studio: State<'_, StudioManager>,
 ) -> Result<serde_json::Value, String> {
     let state = studio.get_session(&session_id).await.ok_or("Session closed")?;
-    let mut result = if action == "beat_patch" {
+    let mut result = if action == "auto_reframe" || action == "cancel_reframe" {
+        reframe::execute(&state, &action, &args, true).await
+    } else if action == "beat_patch" {
         beat_edit::execute(&state, &args, true).await
     } else {
         motion_edit::execute(&state, &action, &args, true).await
     }.map_err(|e| format!("{e:#}"))?;
-    if matches!(action.as_str(), "scene_create" | "scene_patch" | "beat_patch") && result["dryRun"] == false {
+    if matches!(action.as_str(), "scene_create" | "scene_patch" | "beat_patch" | "auto_reframe") && result["dryRun"] == false {
         result["snapshot"] = json!(make_snapshot(&state).await);
     }
     Ok(result)

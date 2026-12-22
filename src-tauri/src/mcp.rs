@@ -62,6 +62,7 @@ pub struct SharedState {
     pub session_meta: Arc<Mutex<SessionMeta>>,
     pub active_session_id: Arc<Mutex<String>>,
     pub(crate) motion_jobs: Arc<crate::motion_jobs::Queue>,
+    pub(crate) reframe: Arc<crate::reframe::Queue>,
 }
 
 impl SharedState {
@@ -596,6 +597,12 @@ pub fn mcp_tool_definitions() -> Vec<Value> {
         fields
     };
     vec![
+        tool_def("auto_reframe", "Recompose a landscape edit per shot. dry_run returns the plan. Apply opens an unsaved portrait copy in this session. Undo restores the original. Use get_project for the revision.",
+            with_identity(json!({"shape":{"enum":["3:4","9:16"]},"dry_run":{"type":"boolean"},
+                "width":{"enum":[720,1080,1440,2160],"default":1080},"preview_clip_id":{"type":"string"},"preview_frame":{"type":"integer","minimum":0}})),
+            &["shape","project_id","expected_rev","request_id","dry_run"],false),
+        tool_def("cancel_reframe", "Cancel the matching portrait operation before it commits.",
+            json!({"request_id":{"type":"string"}}), &["request_id"],false),
         tool_def("beat_patch", "Edit 48000 Hz timeline beats atomically. put adds or edits a marker. shift moves an audible accent and marker between adjacent beats. snap aligns an unlinked audio clip start to a beat. Read beats and projectRev via get_project.",
             with_identity(json!({"dry_run":{"type":"boolean"},"ops":{"type":"array","minItems":1,"maxItems":256,
                 "items":{"type":"object","properties":{"op":{"enum":["put","delete","shift","snap"]},
@@ -1840,7 +1847,8 @@ async fn mcp_handler(
                 ) || (name == "scene_job" && args["action"] == "status");
 
                 // Scene workers may not circumvent human takeover.
-                let bypass = !name.starts_with("scene_") && name != "beat_patch" && args["_force"].as_bool() == Some(true);
+                let bypass = !name.starts_with("scene_") && !matches!(name, "beat_patch" | "auto_reframe" | "cancel_reframe")
+                    && args["_force"].as_bool() == Some(true);
                 let human_locked = if !is_readonly_poll && !bypass {
                     let meta = state.session_meta.lock().await;
                     meta.control_mode == "human"
@@ -2081,6 +2089,11 @@ async fn execute_mcp_tool(
     args: Value,
 ) -> Result<Vec<Value>, String> {
     match name {
+        "auto_reframe" | "cancel_reframe" => {
+            let v = crate::reframe::execute(state, name, &args, false)
+                .await.map_err(|e| format!("{e:#}"))?;
+            Ok(text_content(v))
+        }
         "beat_patch" => {
             let v = crate::beat_edit::execute(state, &args, false)
                 .await.map_err(|e| format!("{e:#}"))?;

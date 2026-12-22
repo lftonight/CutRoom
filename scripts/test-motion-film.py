@@ -73,8 +73,11 @@ def check_layout(project, reference):
 
     def content(p):
         fields = ("id", "type", "start", "end", "text", "hash", "assetId", "visible", "follow")
+        # Hand-authored files can omit fields that a native save materializes.
+        # Match Overlay's serde defaults, keeping explicit False distinct.
+        defaults = dict(visible=True, text="", hash="", assetId="", follow="")
         return [(s["id"], s["durationFrames"],
-                 [tuple(x.get(k) for k in fields) for x in s["overlays"]])
+                 [tuple(x.get(k, defaults.get(k)) for k in fields) for x in s["overlays"]])
                 for s in p["motionScenes"]["scenes"]]
 
     def sources(p):

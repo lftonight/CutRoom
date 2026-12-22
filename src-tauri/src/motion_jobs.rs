@@ -40,6 +40,9 @@ impl Default for Progress {
     }
 }
 impl Progress {
+    pub(crate) fn cancel(&self) {
+        self.stop.store(true, Ordering::Release);
+    }
     pub fn namespace(&self) -> &str {
         &self.namespace
     }

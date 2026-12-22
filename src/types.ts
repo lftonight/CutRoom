@@ -145,6 +145,7 @@ export interface ZoomMove {
 }
 
 export interface ClipTransform {
+  reframe?: { x: number; y: number; protect: boolean } | null;
   scale: number;
   x: number;
   y: number;

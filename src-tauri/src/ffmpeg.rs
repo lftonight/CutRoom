@@ -163,6 +163,19 @@ fn is_image_ext(path: &Path) -> bool {
     )
 }
 
+// FFmpeg autorotates before filtering, as does HTML video. Store display
+// dimensions so that subject analysis and the inspector use the same axes.
+fn displayed_size(stream: &serde_json::Value) -> (u32, u32) {
+    let w = stream["width"].as_u64().unwrap_or(0) as u32;
+    let h = stream["height"].as_u64().unwrap_or(0) as u32;
+    let rotation = stream["side_data_list"]
+        .as_array()
+        .and_then(|list| list.iter().find_map(|item| item["rotation"].as_f64()))
+        .or_else(|| stream["tags"]["rotate"].as_str()?.parse::<f64>().ok())
+        .unwrap_or(0.);
+    if (rotation.rem_euclid(180.) - 90.).abs() < 0.01 { (h, w) } else { (w, h) }
+}
+
 pub async fn probe_and_index_media(
     ffmpeg: &str,
     ffprobe: &str,
@@ -223,12 +236,7 @@ pub async fn probe_and_index_media(
         return Err(anyhow!("Unsupported or empty media file: {file_path}"));
     };
 
-    let width = video_stream
-        .and_then(|s| s["width"].as_u64())
-        .unwrap_or(0) as u32;
-    let height = video_stream
-        .and_then(|s| s["height"].as_u64())
-        .unwrap_or(0) as u32;
+    let (width, height) = video_stream.map(displayed_size).unwrap_or_default();
     let fps = video_stream
         .and_then(|s| {
             s["avg_frame_rate"]
@@ -1023,6 +1031,34 @@ fn is_fullframe_xfade_eligible(clip: &Clip) -> bool {
     true
 }
 
+/// The subject is a source coordinate, not a fraction of the available pan.
+/// Keep the crop inside the scaled source, including for subjects at the edges.
+fn reframe_filter(w: u32, h: u32, x: f64, y: f64, protect: bool, label: &str) -> String {
+    if !protect {
+        let (x, y) = (x.clamp(0., 1.), y.clamp(0., 1.));
+        return format!(
+            "scale={w}:{h}:force_original_aspect_ratio=increase,\
+             crop={w}:{h}:'clip(iw*{x:.8}-ow/2,0,iw-ow)':'clip(ih*{y:.8}-oh/2,0,ih-oh)':exact=1,setsar=1"
+        );
+    }
+
+    // Decode once. Only the soft background runs at quarter resolution. An
+    // overscan keeps its blurred edge outside the frame, as in PreviewPlayer.
+    let even = |v: f64| ((v / 2.).round() as u32 * 2).max(4);
+    let (bw, bh) = (even(w as f64 / 4.), even(h as f64 / 4.));
+    let (sw, sh) = (even(bw as f64 * 1.18), even(bh as f64 * 1.18));
+    let sigma = (bw.min(bh) as f64 * 0.022).max(0.25);
+    format!(
+        "split=2[{label}back][{label}front];\
+         [{label}back]scale={sw}:{sh}:force_original_aspect_ratio=increase,\
+         crop={sw}:{sh},gblur=sigma={sigma:.3}:steps=2,crop={bw}:{bh},\
+         scale={w}:{h},setsar=1[{label}blur];\
+         [{label}front]scale={w}:{h}:force_original_aspect_ratio=decrease:force_divisible_by=2,\
+         setsar=1[{label}fit];\
+         [{label}blur][{label}fit]overlay=(W-w)/2:(H-h)/2:shortest=1:format=auto,setsar=1"
+    )
+}
+
 /// Builds a clip's video filtergraph stream (at local PTS starting at 0, length `vis_dur + extra_tail`)
 /// and outputs to `[out_lbl]`. Returns `Some((pos_x_frac, pos_y_frac))` if built, or `None` if skipped.
 #[allow(clippy::too_many_arguments)]
@@ -1074,9 +1110,9 @@ fn build_visual_clip_stream(
                     asset.path.clone(),
                 ]);
             } else {
-                // Each scene is a separate stream. Auto threads per decoder would
-                // multiply the frame queue and memory footprint by the shot count.
-                if clip.scene_id.is_some() {
+                // Scenes and detected cuts create separate inputs. Bound the
+                // decode queue rather than multiplying CPU count by shot count.
+                if clip.scene_id.is_some() || tf.is_some_and(|t| t.reframe.is_some()) {
                     args.extend(["-threads".into(), "2".into()]);
                 }
                 let src_offset = clip.source_start + clip_trim_offset * clip.speed;
@@ -1105,7 +1141,9 @@ fn build_visual_clip_stream(
             chain.push("setpts=PTS-STARTPTS".into());
 
             let has_mask = clip.mask.as_ref().map(|m| m.enabled).unwrap_or(false);
-            if (req.shape == "original" || clip.scene_id.is_some()) && !has_mask && (static_scale - 1.0).abs() < 0.01 {
+            if let Some(frame) = tf.and_then(|t| t.reframe.as_ref()).filter(|_| clip.scene_id.is_none()) {
+                chain.push(reframe_filter(layer_w, layer_h, frame.x, frame.y, frame.protect, out_lbl));
+            } else if (req.shape == "original" || clip.scene_id.is_some()) && !has_mask && (static_scale - 1.0).abs() < 0.01 {
                 chain.push(format!(
                     "scale={layer_w}:{layer_h}:force_original_aspect_ratio=decrease,pad={layer_w}:{layer_h}:(ow-iw)/2:(oh-ih)/2:color=black"
                 ));
@@ -1391,7 +1429,9 @@ where
         "error".into(),
         "-y".into(),
     ];
-    if project.clips.iter().any(|clip| clip.scene_id.is_some()) {
+    if project.clips.iter().any(|clip| {
+        clip.scene_id.is_some() || clip.transform.as_ref().is_some_and(|t| t.reframe.is_some())
+    }) {
         args.extend(["-filter_complex_threads".into(), "4".into()]);
     }
     let mut filter_parts: Vec<String> = Vec::new();
@@ -2199,4 +2239,20 @@ where
 
     on_progress(1.0);
     Ok((final_encoder_label, started.elapsed().as_secs_f64()))
+}
+
+#[cfg(test)]
+mod portrait_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn display_matrix_takes_priority_for_phone_footage() {
+        let mut stream = json!({"width": 1920, "height": 1080, "tags": {"rotate": "270"}});
+        assert_eq!(displayed_size(&stream), (1080, 1920));
+        stream["side_data_list"] = json!([{"rotation": 180}]);
+        assert_eq!(displayed_size(&stream), (1920, 1080));
+        stream["side_data_list"] = json!([{}, {"rotation": -90}]);
+        assert_eq!(displayed_size(&stream), (1080, 1920));
+    }
 }

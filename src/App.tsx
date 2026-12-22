@@ -1989,6 +1989,19 @@ export default function App() {
 
       {exportOpen && (
         <ExportModal
+          sessionId={activeSid}
+          onReframed={(snapshot, shots, warnings) => {
+            if (currentSnap.current?.sessionId !== snapshot.sessionId) return;
+            applySnap(snapshot);
+            setIsPlaying(false);
+            setExportOpen(false);
+            setActiveExportJobId(null);
+            setSelectedClipId(null);
+            setSelectedCaptionId(null);
+            flash(lang === "zh"
+              ? `竖版副本已打开 · ${shots} 个镜头${warnings ? " · " + warnings + " 段采样失败，已保留全图" : ""} · Ctrl+S 另存`
+              : `Portrait copy · ${shots} shots${warnings ? " · " + warnings + " full-frame fallbacks" : ""} · Ctrl+S to save`);
+          }}
           project={snap.project}
           runtime={snap.runtime}
           activeJob={activeExportJob}

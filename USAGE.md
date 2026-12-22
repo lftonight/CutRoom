@@ -48,7 +48,28 @@ Click the white **Export** pill in the top-right corner to choose:
 - **Containers & Codecs**: `MP4` (`h264_nvenc` / `hevc_nvenc` / `libx264`), `MOV` (`ProRes 422 10-bit` / `HEVC` / `H.264`), `WebM` (`VP9 + Opus`), `MKV`, and `GIF`
 - **Quality Tiers**: `High`, `Web`, and ultrafast `Draft` rough-cut mode, plus loudness targeting (`-14 / -16 / -23 LUFS`), real-time cancel, and burned-in ASS captions.
 
-## 6. Multi-Session Concurrency & AI Agent Automation (53 MCP Tools)
+<a id="auto-reframe"></a>
+
+## 6. Auto reframe by shot
+
+Use a desktop build from the current source. Save your landscape project first. Include at least one video, image or title on the timeline.
+
+1. Open **Export** and choose **3:4 Portrait** or **9:16 Vertical**. At a width of 1080 pixels, these give you 1080 × 1440 and 1080 × 1920 respectively.
+2. Leave **Auto reframe by shot** on and click **Create portrait copy**. The copy opens as an unsaved project in the current workspace. Turn the option off for a standard export.
+3. Play through the cuts. Select a video or image in the timeline and open **Inspector → Framing**. Use **Fill frame** to adjust focus or **Fit with blur** to keep both edges visible. Motion scenes retain editable text, images, paths and follow links.
+4. Use **Ctrl + S** to save to a new file, then select **Export**. Immediately after creating the copy, **Ctrl + Z** restores the landscape edit. Start from that edit for the other aspect ratio.
+
+### Framing example
+
+When a shot of a presenter on the left cuts to a product on the right, CutRoom can detect the hard cut inside a single clip and frame each shot separately. Focus stays fixed within each shot. If the subject crosses the frame in a long take, split the clip and adjust each part. Check two-person shots, wide tables and small text in screen recordings. Across multiple cuts within a clip with continuous camera effects, fades or transitions, CutRoom keeps the full view to avoid restarting the effect.
+
+### Source media
+
+Text and images baked into an MP4 move with the footage. Open the layered CutRoom project to adjust these elements individually. Audio clips, caption timing and music beats retain their timeline positions.
+
+CutRoom samples up to 480 frames and creates up to 64 shots per video clip. It may miss quick cuts in long clips. If sampling fails, CutRoom keeps the full view and reports the number of affected clips when the copy opens.
+
+## 7. Multi-Session Concurrency & AI Agent Automation
 
 - **Top Multi-Session Tab Bar & Studio Wall**: Click `+` in the top tab bar to open parallel isolated workspaces, or click **Studio Wall** to monitor all concurrent AI Agent jobs side-by-side.
-- **Zero-Click Auto-Launch**: Connect any MCP-compatible AI agent to `http://127.0.0.1:47920/mcp?session=<id>` (or use `scripts/mcp-bridge.mjs --session <id> --headless` for stdio clients — it spawns `cutroom.exe` automatically). See [`docs/AGENT_GUIDE.md`](docs/AGENT_GUIDE.md) for the full **53-tool** API reference and direct PowerShell/Python examples.
+- **Zero-Click Auto-Launch**: Connect any MCP-compatible AI agent to `http://127.0.0.1:47920/mcp?session=<id>` (or use `scripts/mcp-bridge.mjs --session <id> --headless` for stdio clients — it spawns `cutroom.exe` automatically). See [`docs/AGENT_GUIDE.md`](docs/AGENT_GUIDE.md) for the reframing API and PowerShell and Python examples.

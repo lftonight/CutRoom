@@ -50,10 +50,10 @@ fn background<'a>(p: &'a Project, s: &Scene) -> Result<Option<&'a MediaAsset>> {
     );
     ensure!(
         (a.fps - p.fps).abs() < 0.001
-            && a.width == s.width
-            && a.height == s.height
+            && a.width > 0
+            && a.height > 0
             && a.duration * p.fps + 0.1 >= s.duration_frames as f64,
-        "Background must match canvas, frame rate and duration"
+        "Background must match frame rate and duration"
     );
     Ok(Some(a))
 }
@@ -83,9 +83,14 @@ fn decoder(ff: &str, p: &Project, s: &Scene, first: u32, end: u32) -> Result<Opt
     c.args(["-protocol_whitelist", "file,pipe", "-i"])
         .arg(&a.path)
         .args(["-map", "0:v:0", "-an"]);
-    if first > 0 {
-        c.args(["-vf", &format!("trim=start_frame={first}:end_frame={end}")]);
+    let mut filters = format!("trim=start_frame={first}:end_frame={end}");
+    if (a.width, a.height) != (s.width, s.height) {
+        filters.push_str(&format!(
+            ",scale={}:{}:force_original_aspect_ratio=increase,crop={}:{},setsar=1",
+            s.width, s.height, s.width, s.height
+        ));
     }
+    c.args(["-vf", &filters]);
     c.args([
         "-frames:v",
         &(end - first).to_string(),

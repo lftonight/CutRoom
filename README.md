@@ -10,9 +10,13 @@
 
 > **Free, Public & Open-Source (MIT) · ~5 MB Native Windows Multi-Agent Video Studio**
 >
-> **CutRoom is an ultra-lightweight (~5 MB single executable, ~12 MB RAM `--headless`), 100% local, MIT open-source video editing studio for Windows built from the ground up for concurrent AI Agents and fast rough-to-final cuts.** Download directly from [GitHub Releases](https://github.com/lftonight/CutRoom/releases) — zero installation, zero cloud lock-in, no sign-in, no watermarks. Features **optional offline `whisper.cpp` 1-click auto-subtitles**, **Egolite-style multi-window pop-out with live Human Takeover / Hand Back to Agent**, **3-wheel color grading**, **4K multi-format NVENC export**, and **55 built-in MCP tools**. See [`CHANGELOG.md`](CHANGELOG.md) for full release history.
+> **CutRoom is an ultra-lightweight (~5 MB single executable, ~12 MB RAM `--headless`), 100% local, MIT open-source video editing studio for Windows built from the ground up for concurrent AI Agents and fast rough-to-final cuts.** Download directly from [GitHub Releases](https://github.com/lftonight/CutRoom/releases) — zero installation, zero cloud lock-in, no sign-in, no watermarks. Features **optional offline `whisper.cpp` 1-click auto-subtitles**, **Egolite-style multi-window pop-out with live Human Takeover / Hand Back to Agent**, **3-wheel color grading**, **4K multi-format NVENC export**, and **local MCP tools**. See [`CHANGELOG.md`](CHANGELOG.md) for full release history.
 
-> **Proposal** · The [design for editable motion scenes](docs/motion/README.zh-CN.md) (in Chinese) uses the Vibe Drawing intro to explore editing individual objects, previewing changes and rendering only the affected frames. The [implementation plan](docs/motion/HANDOFF.zh-CN.md) includes a four-second reference example. The proposed scene tools are not available in the current release.
+### Turn a landscape edit into a 3:4 or 9:16 portrait project
+
+Open **Export**, select **3:4 Portrait** or **9:16 Vertical**, leave **Auto reframe by shot** on and click **Create portrait copy**. CutRoom samples footage locally to frame each shot and rearranges editable motion layers for the new canvas. Fine-tune individual shots, save the copy and export. Music and beat markers stay in sync.
+
+This feature is available in the current source tree. If you use the v0.9.0 release, [build from source](scripts/build.ps1) to try it. See the [framing walkthrough](USAGE.md#auto-reframe) and [automation guide](docs/AGENT_GUIDE.md#auto-reframe). The [motion design](docs/motion/README.zh-CN.md) and [four-second example](docs/motion/HANDOFF.zh-CN.md) are available in Chinese.
 
 ![CutRoom v0.8.0 — Live 9-Agent Swarm Editing & Cinema-Lens Identity](docs/images/cutroom-v080-editor.png)
 
@@ -39,7 +43,7 @@
 | Transitions & Motion | Metal Shaders | **26 native FFmpeg `xfade` zero-drift transitions + 15 RGBA Lanczos camera motions + smooth `Zoom Move` keyframes** |
 | Voice, SFX & Mixing | CoreAudio / AVAudioEngine | **Multi-language offline Windows 11 TTS (`en-US`/`zh-CN`/`ja-JP`) + OpenAI-compatible TTS + 20 CC0 DSP SFX + auto-ducking** |
 | Subtitles & Fonts | CoreText | **Dedicated `CC` track + `.srt` import & export + `libass` burn-in + 8 SIL OFL commercial-free fonts & 13 system fonts** |
-| AI Agent Control | Local HTTP MCP | **Built-in Axum MCP (`http://127.0.0.1:47920/mcp`, 55 tools + Multi-Session Concurrency + Auto-Launch Stdio Bridge + Live Swarm Cursors + Per-Session Atomic Autosave)** |
+| AI Agent Control | Local HTTP MCP | **Built-in Axum MCP (`http://127.0.0.1:47920/mcp`, tools + Multi-Session Concurrency + Auto-Launch Stdio Bridge + Live Swarm Cursors + Per-Session Atomic Autosave)** |
 
 ---
 
@@ -91,7 +95,7 @@ Every script needed to build from scratch, fetch free commercial fonts, bridge M
 - **20 Royalty-Free Studio SFX (CC0 / MIT)**: Synthesized on demand in pure Rust DSP at 48 kHz stereo WAV (zero binary bloat, zero copyright risk) — whooshes, risers, booms, reverse cymbals, pops, mouse clicks, mechanical typing, camera shutter, glitch zap, bells, chimes, sparkles, countdown ticks, vinyl scratch, and applause — with 1-click audition and smart track placement.
 - **21 Open-Source & System Fonts**: 8 SIL OFL 1.1 fonts + 13 curated system fonts with live `@font-face` preview, `drawtext` title rendering, and `libass` subtitle burn-in. Drop any `.ttf`/`.otf` into `%LOCALAPPDATA%\CutRoom\fonts` and click refresh.
 - **Built-in Voiceover, Subtitles, Silence Cutter & Auto-Ducking**: Offline Windows 11 TTS + OpenAI-compatible TTS endpoint support (CosyVoice, Kokoro, FishSpeech, OpenAI), `.srt` import, animated ASS subtitles, 1-click silence detection/removal, and broadcast `sidechaincompress` BGM auto-ducking.
-- **55 Built-in AI Agent MCP Tools + Multi-Session Concurrency**: Run parallel AI Agents (Antigravity, WorkBuddy, Claude Code, Codex, batch scripts) across isolated workspaces (`create_session` / `list_sessions` / `close_session` / `?session=<id>`), transcribe audio locally via `transcribe_captions`, export 4K/multi-aspect/multi-format videos concurrently with NVENC slot gating, and auto-launch CutRoom headlessly without manual clicks.
+- **MCP tools for concurrent editing**. Run parallel AI Agents (Antigravity, WorkBuddy, Claude Code, Codex, batch scripts) across isolated workspaces (`create_session` / `list_sessions` / `close_session` / `?session=<id>`), transcribe audio locally via `transcribe_captions`, export 4K/multi-aspect/multi-format videos concurrently with NVENC slot gating, and auto-launch CutRoom headlessly without manual clicks.
 
 ---
 
@@ -129,7 +133,7 @@ Every script needed to build from scratch, fetch free commercial fonts, bridge M
 
 ---
 
-### Option 2: Connect AI Agents via MCP (55 Tools + Auto-Launch + Multi-Session Concurrency)
+### Option 2: Connect AI Agents via MCP (Auto-Launch and Multi-Session Concurrency)
 
 Agents can **auto-launch** CutRoom without any manual double-clicking, run **pure headless** (~12 MB RAM), or share one visible **Studio Wall** window across multiple concurrent agents:
 

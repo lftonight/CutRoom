@@ -244,6 +244,7 @@ impl StudioManager {
             session_meta: meta.clone(),
             active_session_id: active_id.clone(),
             motion_jobs: Arc::default(),
+            reframe: Arc::default(),
         };
 
         let mut map = HashMap::new();
@@ -497,6 +498,7 @@ impl StudioManager {
             session_meta: meta.clone(),
             active_session_id: self.active_session_id.clone(),
             motion_jobs: Arc::default(),
+            reframe: Arc::default(),
         };
 
         {

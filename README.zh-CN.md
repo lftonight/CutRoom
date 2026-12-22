@@ -10,9 +10,13 @@
 
 > **公开免费 · MIT 开源 · 仅 ~5 MB 的 Windows 原生多 Agent 并发视频剪辑工作室**
 >
-> **CutRoom 是一款专为多 AI Agent 并发批量剪辑与人机协同而生的纯本地 Windows 原生视频剪辑室（单文件仅 ~5 MB，纯无头 `--headless` 仅占 ~12 MB 内存）**，可直接前往本仓库 [Releases](../../releases) 免费下载绿色版（免安装、无需登录、无水印、纯本地离线）。内置 **可选本地 `whisper.cpp` 一键转字幕**、**类 Egolite 多窗口并行与人工接管/交还 Agent**、**电影级三色轮**、**4K 多格式 NVENC 硬件导出** 与 **55 个 MCP 工具**。完整更新日志见 [`CHANGELOG.md`](CHANGELOG.md)。
+> **CutRoom 是一款专为多 AI Agent 并发批量剪辑与人机协同而生的纯本地 Windows 原生视频剪辑室（单文件仅 ~5 MB，纯无头 `--headless` 仅占 ~12 MB 内存）**，可直接前往本仓库 [Releases](../../releases) 免费下载绿色版（免安装、无需登录、无水印、纯本地离线）。内置 **可选本地 `whisper.cpp` 一键转字幕**、**类 Egolite 多窗口并行与人工接管/交还 Agent**、**电影级三色轮**、**4K 多格式 NVENC 硬件导出** 与 **本地 MCP 工具**。完整更新日志见 [`CHANGELOG.md`](CHANGELOG.md)。
 
-> **开发提案** · [CutRoom 可编辑动效技术方案](docs/motion/README.zh-CN.md)以 Vibe Drawing 的片头为例，说明怎样在时间线里调整单个对象、预览改动并局部重渲染。[开发任务和验收](docs/motion/HANDOFF.zh-CN.md)附有四秒样例。提案中的场景工具尚未发布。
+### 从横版生成 3:4 或 9:16 竖版
+
+打开横版工程，在 **导出** 中选择 **视频号 3:4** 或 **竖屏 9:16**，保持 **逐镜自动构图** 开启，点击 **生成竖版副本**。CutRoom 在本机分析各镜头的画面，为普通视频选择取景位置，并按竖版画布重新排列分层动效。你可以逐镜微调、另存工程，再导出成片。音乐和拍点保持原位。
+
+此功能已整合到当前源码。使用 v0.9.0 发布包的用户需先[从源码编译](scripts/build.ps1)。参阅[操作步骤与取景示例](USAGE.zh-CN.md#auto-reframe)、[自动化接口](docs/AGENT_GUIDE.zh-CN.md#auto-reframe)、[动效设计](docs/motion/README.zh-CN.md)和[四秒样例](docs/motion/HANDOFF.zh-CN.md)。
 
 ![CutRoom v0.8.0 — 9 光标多智能体实时并发剪辑与全新电影镜头商标](docs/images/cutroom-v080-editor.png)
 
@@ -39,7 +43,7 @@
 | 转场与运镜 | Metal Shader | **26 款真 FFmpeg `xfade` 零漂移转场 + 15 款 RGBA Lanczos 丝滑运镜 + 平滑推拉放大 (`Zoom Move`)** |
 | 配音、音效与混音 | CoreAudio / AVAudioEngine | **Windows 11 多语种离线 TTS (`zh-CN`/`en-US`/`ja-JP`) + OpenAI 兼容 TTS + 20 款 CC0 DSP 音效 + 自动闪避** |
 | 字幕与字体 | CoreText | **专属 `CC` 字幕轨 + `.srt` 导入与导出 + `libass` 烧录 + 8 款 SIL OFL 商用开源字体 & 13 款系统字体** |
-| AI Agent 协同 | 本地 HTTP MCP | **本地 Axum MCP (`http://127.0.0.1:47920/mcp`，内置 55 个工具 + 原生多开并发隔离 + 自动拉起 Stdio 桥接 + 多鼠标光标 + 分会话自动备份)** |
+| AI Agent 协同 | 本地 HTTP MCP | **本地 Axum MCP (`http://127.0.0.1:47920/mcp`，内置工具 + 原生多开并发隔离 + 自动拉起 Stdio 桥接 + 多鼠标光标 + 分会话自动备份)** |
 
 ---
 
@@ -91,7 +95,7 @@
 - **20 款 CC0 开源无版权工作室音效库**：纯 Rust DSP 实时合成 48 kHz 立体声 WAV（零版权隐患、不膨胀主程序体积），支持右侧面板 **实时试听 + 一键铺轨**。
 - **21 款开源商用 + 系统字体**：8 款 SIL OFL 1.1 免费商用中英文字体 + 13 款系统字体，`@font-face` 所见即所得预览 + `drawtext`/`libass` 高清导出，支持将任意 `.ttf`/`.otf` 拖入 `%LOCALAPPDATA%\CutRoom\fonts` 刷新生效。
 - **一键离线配音 + CC 字幕轨 + BGM 自动闪避 + 去静音气口**：内置 Windows 11 离线中英文音色并支持外接任意 OpenAI 兼容 TTS（CosyVoice / Kokoro / FishSpeech）；支持 `.srt` 导入、烧录动效 ASS 字幕与广播级侧链压限自动闪避。
-- **内置 55 个 AI Agent MCP 工具 + 多会话并发隔离**：支持多个 AI Agent 并行新建/管理隔离工作区（`create_session` / `list_sessions` / `close_session`）、调用 `transcribe_captions` 离线语音自动打轴、并发批量多格式导出与无头自动拉起。
+- **AI Agent 协作与会话隔离**。多个 AI Agent 可在独立工作区并行剪辑，调用 `transcribe_captions` 离线生成字幕，或批量导出多种格式。使用 `create_session`、`list_sessions` 和 `close_session` 管理会话。
 
 ---
 
@@ -127,7 +131,7 @@
 
 ---
 
-### 方式二：接入 AI Agent 批量并发自动剪辑（55 个工具 + 自动拉起 + 多开隔离）
+### 方式二：接入 AI Agent 批量并发自动剪辑（自动拉起与多开隔离）
 
 Agent 无需人工双击或把软件挂在前台，既可以**纯无头模式**在后台批量跑剪辑，也可以共用同一个**并发监控墙（Studio Wall）**并行剪辑不同视频：
 
