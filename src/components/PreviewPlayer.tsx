@@ -272,6 +272,12 @@ const VideoLayerElement: React.FC<{
     const drift = Math.abs(el.currentTime - desired);
     if (!isPlaying) {
       if (!el.paused) el.pause();
+      if (clip.sceneId && el.readyState < HTMLMediaElement.HAVE_METADATA) {
+        // A freshly rendered proxy may not yet be seekable at the edited key.
+        const seekKey = () => { el.currentTime = desired; };
+        el.addEventListener("loadedmetadata", seekKey, { once: true });
+        return () => el.removeEventListener("loadedmetadata", seekKey);
+      }
       if (drift > 0.03) {
         try {
           el.currentTime = desired;
@@ -394,12 +400,13 @@ export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
           c.trackId === tr.id &&
           (c.kind === "video" || c.kind === "image" || c.kind === "solid") &&
           playhead >= c.start - 0.001 &&
-          playhead < c.start + c.duration + 0.001
+          (playhead < c.start + c.duration - 1e-7 ||
+            (playhead === duration && Math.abs(c.start + c.duration - duration) < 1e-7))
       );
       if (hit) out.push(hit);
     }
     return out;
-  }, [project.clips, visibleVideoTracks, playhead]);
+  }, [project.clips, visibleVideoTracks, playhead, duration]);
 
   const activeTitles = useMemo(() => {
     const out: Clip[] = [];
@@ -575,6 +582,7 @@ export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
               >
                 {clip.kind === "video" && (
                   <VideoLayerElement
+                    key={clip.sceneId ? clip.assetId : undefined}
                     clip={clip}
                     mediaUrl={mediaUrl}
                     playhead={playhead}

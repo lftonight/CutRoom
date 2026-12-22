@@ -552,7 +552,7 @@ fn check_loopback_headers(headers: &HeaderMap) -> bool {
 }
 
 const MCP_INSTRUCTIONS: &str = "CutRoom is a lightweight native Windows video editor with NVENC hardware export and live Multi-Agent Swarm Cursors. \
-Times are in seconds. Video tracks are V1, V2, ... (higher tracks overlay lower ones for Picture-in-Picture & titles) \
+Times are in seconds except the scene tools, which use zero-based frame numbers. Call scene_inspect and pass projectId and projectRev as project_id and expected_rev, scene_create to insert, scene_patch with dry_run=true to preview key changes, then commit with a fresh request ID. Use scene_preview in isolated mode or export for the full composition. Video tracks are V1, V2, ... (higher tracks overlay lower ones for Picture-in-Picture & titles) \
 and audio tracks are A1, A2, .... Key capabilities: \
 1) Transitions (26 real FFmpeg xfade presets): call list_transitions + set_transition on clips (dissolve, fadeWhite, wipe, slideLeft, circleOpen, radial, zoomIn, pixelize, hBlur, squeezeH, hlSlice, etc.). \
 2) Camera Motion (15 presets): call list_motions + set_motion (kenBurnsIn, kenBurnsOut, dramaticPush, panLeft/Right/Up/Down, handheld, float, dutchTilt, punchZoomIn, whipZoomOut, shakeImpact, heartbeat, vigPulse), plus add_zoom for screen-recording focus zooms and set_transform + set_mask for rounded/circle PiP. \
@@ -586,7 +586,32 @@ fn tool_def(
 }
 
 pub fn mcp_tool_definitions() -> Vec<Value> {
+    let mutation = json!({
+        "project_id":{"type":"string"}, "expected_rev":{"type":"integer"},
+        "request_id":{"type":"string"}
+    });
+    let with_identity = |mut fields: Value| {
+        fields.as_object_mut().unwrap().extend(mutation.as_object().unwrap().clone());
+        fields
+    };
     vec![
+        tool_def("scene_inspect", "Read the current project revision and, optionally, one clip's editable scene.",
+            json!({"project_id":{"type":"string"},"clip_id":{"type":"string"}}), &[], true),
+        tool_def("scene_create", "Render and insert an opaque ring scene into an empty range. Omit scene for the four-second template.",
+            with_identity(json!({"track_id":{"type":"string"},"start_frame":{"type":"integer","minimum":0},"scene":{"type":"object"}})),
+            &["project_id","expected_rev","request_id","track_id","start_frame"],false),
+        tool_def("scene_patch", "Edit ring keyframes in one undo step. Use dry_run first for before/after PNGs and affected intervals.",
+            with_identity(json!({"clip_id":{"type":"string"},"scene_id":{"type":"string"},"scope":{"enum":["instance","all_refs"]},
+                "dry_run":{"type":"boolean"},"background_asset_id":{"type":"string"},
+                "ops":{"type":"array","minItems":1,"maxItems":256,"items":{"type":"object","properties":{
+                    "op":{"const":"set_key_value"},"layer_id":{"type":"string"},"key_id":{"type":"string"},
+                    "field":{"enum":["x","y","rx","ry","hole"]},"value":{"type":"number"}},
+                    "required":["op","layer_id","key_id","field","value"]}}
+            })), &["project_id","expected_rev","request_id","clip_id","scene_id","scope","ops","dry_run"], false),
+        tool_def("scene_preview", "Preview up to four isolated scene frames, addressed by timeline frame number.",
+            json!({"project_id":{"type":"string"},"expected_rev":{"type":"integer"},"clip_id":{"type":"string"},
+                "frames":{"type":"array","minItems":1,"maxItems":4,"items":{"type":"integer"}},"mode":{"const":"isolated"},"ops":{"type":"array"}}),
+            &["project_id","expected_rev","clip_id","frames","mode"],true),
         tool_def(
             "get_project",
             "Returns sequence settings, tracks (with ducking), clips (with transform/zoom/mask/grade), captions, markers, and playhead.",
@@ -1110,7 +1135,8 @@ pub fn mcp_tool_definitions() -> Vec<Value> {
             "save_project",
             "Saves the current CutRoom project (.cutroom JSON) atomically to disk.",
             json!({
-                "path": { "type": "string", "description": "Destination .cutroom file path" }
+                "path": { "type": "string", "description": "Destination .cutroom file path" },
+                "flatten_motion": {"type":"boolean","description":"Write a separate legacy project with baked motion clips."}
             }),
             &["path"],
             false,
@@ -1743,7 +1769,7 @@ async fn mcp_handler(
         "initialize" => Ok(json!({
             "protocolVersion": "2025-03-26",
             "capabilities": { "tools": { "listChanged": false } },
-            "serverInfo": { "name": "CutRoom", "version": "0.7.0" },
+            "serverInfo": { "name": "CutRoom", "version": env!("CARGO_PKG_VERSION") },
             "instructions": MCP_INSTRUCTIONS
         })),
         "ping" => Ok(json!({})),
@@ -1789,7 +1815,7 @@ async fn mcp_handler(
 
                 let is_readonly_poll = matches!(
                     name,
-                    "export_status" | "get_project" | "list_media" | "list_fonts" | "list_voices" | "list_sfx"
+                    "scene_inspect" | "scene_preview" | "export_status" | "get_project" | "list_media" | "list_fonts" | "list_voices" | "list_sfx"
         | "list_motions" | "list_transitions" | "list_looks" | "whisper_status"
                 );
 
@@ -2034,6 +2060,11 @@ async fn execute_mcp_tool(
     args: Value,
 ) -> Result<Vec<Value>, String> {
     match name {
+        "scene_inspect" | "scene_create" | "scene_patch" | "scene_preview" => {
+            let v = crate::motion_edit::execute(state, name, &args, false)
+                .await.map_err(|e| format!("{e:#}"))?;
+            Ok(text_content(v))
+        }
         "get_project" => {
             let store = state.store.lock().await;
             let p = &store.project;
@@ -2994,6 +3025,7 @@ async fn execute_mcp_tool(
             {
                 let mut store = state.store.lock().await;
                 store.push_undo();
+                store.scene_requests.clear();
                 store.project = proj.clone();
                 store.playhead = 0.0;
                 store.log_mcp("new_project", summary.clone(), true);
@@ -3004,26 +3036,8 @@ async fn execute_mcp_tool(
         }
         "save_project" => {
             let path = args["path"].as_str().ok_or("path required")?;
-            if let Some(parent) = Path::new(path).parent() {
-                let _ = tokio::fs::create_dir_all(parent).await;
-            }
-            let json_text = {
-                let mut store = state.store.lock().await;
-                store.project.file_path = Some(path.to_string());
-                let txt = serde_json::to_string_pretty(&store.project).map_err(|e| e.to_string())?;
-                store.log_mcp("save_project", format!("Saved {path}"), true);
-                txt
-            };
-            let tmp_path = format!("{path}.tmp");
-            tokio::fs::write(&tmp_path, json_text.as_bytes())
-                .await
-                .map_err(|e| format!("Failed to write project: {e}"))?;
-            if tokio::fs::rename(&tmp_path, path).await.is_err() {
-                tokio::fs::copy(&tmp_path, path)
-                    .await
-                    .map_err(|e| format!("Failed to finalize project save: {e}"))?;
-                let _ = tokio::fs::remove_file(&tmp_path).await;
-            }
+            let flat = args["flatten_motion"].as_bool().unwrap_or(false);
+            crate::motion_edit::save(state, path, flat).await?;
             state.emit_project_updated();
             Ok(text_content(json!({ "ok": true, "path": path })))
         }
@@ -3035,6 +3049,7 @@ async fn execute_mcp_tool(
             let mut proj: Project =
                 serde_json::from_str(&text).map_err(|e| format!("Invalid .cutroom JSON: {e}"))?;
             proj.file_path = Some(path.to_string());
+            crate::motion_edit::restore(state, &mut proj).await?;
             let missing: Vec<String> = proj
                 .assets
                 .iter()
@@ -3046,6 +3061,7 @@ async fn execute_mcp_tool(
             {
                 let mut store = state.store.lock().await;
                 store.push_undo();
+                store.scene_requests.clear();
                 store.project = proj;
                 store.playhead = 0.0;
                 store.log_mcp("load_project", format!("Loaded {path}"), true);

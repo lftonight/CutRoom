@@ -54,6 +54,7 @@ import { useI18n } from "../i18n";
 
 interface InspectorProps {
   project: Project;
+  sceneEditor?: React.ReactNode;
   runtime: RuntimeInfo;
   voices: VoiceInfo[];
   fonts: FontInfo[];
@@ -186,6 +187,7 @@ const ColorWheel: React.FC<{
 
 export const Inspector: React.FC<InspectorProps> = ({
   project,
+  sceneEditor,
   runtime,
   voices,
   fonts,
@@ -1294,7 +1296,7 @@ export const Inspector: React.FC<InspectorProps> = ({
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6 }}>
                 <span className="pill ok">{t.mcpListening}</span>
                 <span className="tabular" style={{ fontSize: 11, color: "var(--text-secondary)" }}>
-                  {t.mcpToolsCount(53)}
+                  {t.mcpToolsCount(runtime.mcpToolCount)}
                 </span>
               </div>
               <div className="tabular" style={{ fontSize: 11.5, color: "#e4e4e7", wordBreak: "break-all" }}>
@@ -1535,6 +1537,8 @@ export const Inspector: React.FC<InspectorProps> = ({
                 {selectedClip.duration.toFixed(2)}s
               </span>
             </div>
+
+            {sceneEditor}
 
             {/* FADE (Editroom-style top section) */}
             <div className="section-title">{t.fadeSection}</div>
@@ -2003,7 +2007,7 @@ export const Inspector: React.FC<InspectorProps> = ({
             )}
 
             {/* Speed */}
-            {(selectedClip.kind === "video" || selectedClip.kind === "audio") && (
+            {!selectedClip.sceneId && (selectedClip.kind === "video" || selectedClip.kind === "audio") && (
               <>
                 <div className="section-title">{t.speedSection}</div>
                 <div style={{ display: "flex", gap: 4, marginBottom: 8 }}>

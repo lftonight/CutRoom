@@ -890,6 +890,8 @@ pub struct RuntimeInfo {
     pub qsv_h264: bool,
     pub server_port: u16,
     pub mcp_endpoint: String,
+    #[serde(default)]
+    pub mcp_tool_count: usize,
     pub media_base_url: String,
 }
 
@@ -2362,6 +2364,11 @@ pub fn format_srt(captions: &[CaptionItem]) -> String {
     out
 }
 
+pub(crate) fn local_data_root() -> Option<std::path::PathBuf> {
+    std::env::var_os("CUTROOM_DATA_HOME").map(std::path::PathBuf::from)
+        .filter(|p| p.is_absolute()).or_else(dirs::data_local_dir)
+}
+
 pub fn session_autosave_path(session_id: &str) -> std::path::PathBuf {
     if session_id.is_empty() || session_id == "default" {
         return autosave_path();
@@ -2371,7 +2378,7 @@ pub fn session_autosave_path(session_id: &str) -> std::path::PathBuf {
         .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
         .take(64)
         .collect();
-    let base = dirs::data_local_dir()
+    let base = local_data_root()
         .unwrap_or_else(|| std::path::PathBuf::from("."))
         .join("CutRoom")
         .join("sessions");
@@ -2401,7 +2408,7 @@ pub fn has_session_autosave(session_id: &str) -> bool {
 }
 
 pub fn autosave_path() -> std::path::PathBuf {
-    let base = dirs::data_local_dir()
+    let base = local_data_root()
         .unwrap_or_else(|| std::path::PathBuf::from("."))
         .join("CutRoom");
     let _ = std::fs::create_dir_all(&base);

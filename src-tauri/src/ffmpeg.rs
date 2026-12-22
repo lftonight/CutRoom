@@ -34,7 +34,7 @@ fn apply_no_window_async(cmd: &mut AsyncCommand) {
 }
 
 pub fn cache_dir() -> PathBuf {
-    let base = dirs::data_local_dir()
+    let base = crate::model::local_data_root()
         .unwrap_or_else(|| PathBuf::from("."))
         .join("CutRoom")
         .join("cache");
@@ -137,6 +137,7 @@ pub fn detect_runtime(server_port: u16) -> RuntimeInfo {
         qsv_h264,
         server_port,
         mcp_endpoint: format!("http://127.0.0.1:{server_port}/mcp"),
+        mcp_tool_count: crate::mcp::mcp_tool_definitions().len(),
         media_base_url: format!("http://127.0.0.1:{server_port}"),
     }
 }
@@ -1209,6 +1210,19 @@ where
     S: FnMut(&str) + Send,
 {
     let started = Instant::now();
+    // Keep temporary lossless sources alive through every fallback attempt.
+    let mut prepared;
+    let _motion_sources;
+    let project = if project.clips.iter().any(|c| c.scene_id.is_some()) {
+        on_state("Rendering motion scenes");
+        prepared = project.clone();
+        if *cancel_rx.borrow() { return Err(anyhow!("Cancelled")); }
+        _motion_sources = tokio::select! {
+            result = crate::motion_render::materialize(ffmpeg, &mut prepared, true) => result?,
+            _ = cancel_rx.changed() => return Err(anyhow!("Cancelled")),
+        };
+        &prepared
+    } else { project };
     let total_dur = project.duration();
     if total_dur <= 0.05 {
         return Err(anyhow!(

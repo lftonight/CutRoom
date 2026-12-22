@@ -3,6 +3,8 @@ pub mod fonts;
 pub mod mcp;
 pub mod model;
 pub mod motion_scene;
+mod motion_render;
+mod motion_edit;
 pub mod session;
 pub mod sfx;
 pub mod tts;
@@ -186,6 +188,22 @@ async fn open_session_window_cmd(
     studio
         .open_session_window(&session_id, x, y, width, height)
         .await
+}
+
+#[tauri::command]
+async fn motion_action(
+    action: String,
+    args: serde_json::Value,
+    session_id: String,
+    studio: State<'_, StudioManager>,
+) -> Result<serde_json::Value, String> {
+    let state = studio.get_session(&session_id).await.ok_or("Session closed")?;
+    let mut result = motion_edit::execute(&state, &action, &args, true)
+        .await.map_err(|e| format!("{e:#}"))?;
+    if matches!(action.as_str(), "scene_create" | "scene_patch") && result["dryRun"] == false {
+        result["snapshot"] = json!(make_snapshot(&state).await);
+    }
+    Ok(result)
 }
 
 #[tauri::command]
@@ -862,14 +880,7 @@ async fn save_project_cmd(
     studio: State<'_, StudioManager>,
 ) -> Result<Snapshot, String> {
     let (_, state) = studio.active_session().await;
-    let json_text = {
-        let mut store = state.store.lock().await;
-        store.project.file_path = Some(path.clone());
-        serde_json::to_string_pretty(&store.project).map_err(|e| e.to_string())?
-    };
-    tokio::fs::write(&path, json_text)
-        .await
-        .map_err(|e| format!("Failed to save project: {e}"))?;
+    motion_edit::save(&state, &path, false).await?;
     Ok(make_snapshot(&state).await)
 }
 
@@ -885,9 +896,11 @@ async fn load_project_cmd(
     let mut proj: Project =
         serde_json::from_str(&text).map_err(|e| format!("Invalid .cutroom project JSON: {e}"))?;
     proj.file_path = Some(path);
+    motion_edit::restore(&state, &mut proj).await?;
     {
         let mut store = state.store.lock().await;
         store.push_undo();
+        store.scene_requests.clear();
         store.project = proj;
         store.playhead = 0.0;
     }
@@ -901,6 +914,7 @@ async fn new_project_cmd(studio: State<'_, StudioManager>) -> Result<Snapshot, S
     {
         let mut store = state.store.lock().await;
         store.push_undo();
+        store.scene_requests.clear();
         store.project = Project::default();
         store.playhead = 0.0;
     }
@@ -977,11 +991,13 @@ async fn restore_autosave_cmd(studio: State<'_, StudioManager>) -> Result<Snapsh
     let text = tokio::fs::read_to_string(&path)
         .await
         .map_err(|e| format!("No autosave found: {e}"))?;
-    let proj: Project =
+    let mut proj: Project =
         serde_json::from_str(&text).map_err(|e| format!("Invalid autosave JSON: {e}"))?;
+    motion_edit::restore(&state, &mut proj).await?;
     {
         let mut store = state.store.lock().await;
         store.push_undo();
+        store.scene_requests.clear();
         store.project = proj;
         store.playhead = 0.0;
     }
@@ -1182,6 +1198,7 @@ pub fn run() {
             set_session_control_cmd,
             open_session_window_cmd,
             get_snapshot,
+            motion_action,
             import_media_files,
             add_clip_cmd,
             add_title_cmd,

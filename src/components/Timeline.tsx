@@ -11,6 +11,7 @@ import {
   Lock,
   Unlock,
   Plus,
+  Diamond,
   Sparkles,
   Captions,
   FileText,
@@ -1083,6 +1084,9 @@ export const Timeline: React.FC<TimelineProps> = ({
                           }}
                         >
                           <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>
+                            {c.sceneId && (
+                              <Diamond size={10} aria-label={t.sceneTitle} style={{ verticalAlign: "middle", marginRight: 4 }} />
+                            )}
                             {c.kind === "text" ? `Text: ${c.name}` : c.name}
                             {c.kind === "audio" && Math.abs(c.gainDb) > 0.05 && (
                               <span

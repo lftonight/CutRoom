@@ -276,6 +276,7 @@ export interface Project {
 }
 
 export interface RuntimeInfo {
+  mcpToolCount: number;
   ffmpegPath?: string | null;
   ffprobePath?: string | null;
   nvencH264: boolean;

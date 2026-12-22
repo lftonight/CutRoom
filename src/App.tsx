@@ -50,6 +50,7 @@ import {
 import { PreviewPlayer } from "./components/PreviewPlayer";
 import { PendingAssetDrop, Timeline } from "./components/Timeline";
 import { Inspector } from "./components/Inspector";
+import { AddMotionScene, SceneInspector } from "./components/MotionScene";
 import { ExportModal } from "./components/ExportModal";
 import { StudioWall } from "./components/StudioWall";
 import { BrandMark } from "./components/BrandMark";
@@ -66,6 +67,7 @@ export default function App() {
     []
   );
   const [snap, setSnap] = useState<Snapshot | null>(null);
+  const currentSnap = useRef<Snapshot | null>(null);
   const [playhead, setPlayhead] = useState<number>(0);
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
@@ -109,6 +111,7 @@ export default function App() {
   }, []);
 
   const applySnap = useCallback((s: Snapshot) => {
+    currentSnap.current = s;
     setSnap(s);
     durationRef.current = s.duration;
     if (s.playhead > 0 && playheadRef.current === 0) {
@@ -976,6 +979,22 @@ export default function App() {
       ? "human"
       : "agent";
   const activeAgentLabel = activeSessionMeta?.agentName || snap.agentName || "Agent";
+  const sceneProps = {
+    project: snap.project,
+    sessionId: snap.sessionId ?? activeSid,
+    onCommit: ({ snapshot, clipId }: { snapshot: Snapshot; clipId: string }, time: number, isNew: boolean) => {
+      // Rendering may finish after the user switches projects or sessions.
+      const current = currentSnap.current;
+      if (current?.sessionId !== snapshot.sessionId || current?.project.id !== snapshot.project.id) return;
+      applySnap(snapshot);
+      setIsPlaying(false);
+      setSelectedCaptionId(null);
+      setSelectedClipId(clipId);
+      setInspectorTab("inspector");
+      seek(time);
+      flash(isNew ? t.sceneCreated : t.sceneApplied);
+    },
+  };
 
   const sessionDotColor = (st: string) => {
     if (st === "exporting") return "#f4f4f5";
@@ -1262,13 +1281,13 @@ export default function App() {
             <button
               className="btn-magic"
               data-agent-target="btn-mcp"
-              title={t.magicMcpTitle(snap.runtime.mcpEndpoint, 55)}
+              title={t.magicMcpTitle(snap.runtime.mcpEndpoint, snap.runtime.mcpToolCount)}
               onClick={() => setInspectorTab((tab) => (tab === "mcp" ? "inspector" : "mcp"))}
             >
               <Sparkles size={11} />
               <span>Magic MCP</span>
               <span className="tabular" style={{ opacity: 0.6, fontSize: 10 }}>
-                55
+                {snap.runtime.mcpToolCount}
               </span>
             </button>
           </div>
@@ -1368,6 +1387,7 @@ export default function App() {
             </div>
           </div>
           <div className="panel-body">
+            <AddMotionScene key={activeSid + snap.project.id} {...sceneProps} playhead={playhead} />
             {snap.project.assets.length > 0 && (
               <div className="media-search">
                 <Search size={12} />
@@ -1499,6 +1519,9 @@ export default function App() {
         />
 
         <Inspector
+          sceneEditor={selectedClip?.sceneId && (
+            <SceneInspector key={activeSid + snap.project.id} {...sceneProps} clip={selectedClip} />
+          )}
           project={snap.project}
           runtime={snap.runtime}
           voices={snap.voices}
@@ -1689,7 +1712,10 @@ export default function App() {
         selectedCaptionId={selectedCaptionId}
         draggingAsset={draggingAsset}
         pendingDropRef={pendingDropRef}
-        onSelectClip={setSelectedClipId}
+        onSelectClip={(id) => {
+          setSelectedClipId(id);
+          if (id && snap.project.clips.some(c => c.id === id && c.sceneId)) setInspectorTab("inspector");
+        }}
         onSelectCaption={setSelectedCaptionId}
         onSeek={seek}
         onMoveClip={(clipId, start, trackRef) =>
