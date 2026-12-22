@@ -246,7 +246,18 @@ export interface RingKey {
 
 export interface GraphicLayer {
   id: string;
-  type: "text" | "waves" | "cursor" | "pointer" | "panel" | "iris" | "gradient" | "image";
+  type: "text" | "waves" | "cursor" | "pointer" | "panel" | "iris" | "gradient" | "image" | "stroke" | "meter";
+  opacity?: number;
+  fadeIn?: number;
+  fadeOut?: number;
+  typeFrames?: number;
+  toScale?: number | null;
+  toX?: number | null;
+  toY?: number | null;
+  growth?: {frames: number; feather?: number; seeds?: number[][]; origin?: number[]} | null;
+  path?: {frame: number; x: number; y: number}[];
+  assetId?: string;
+  hash?: string;
   start: number;
   end: number;
   visible?: boolean;
@@ -275,6 +286,16 @@ export interface MotionScene {
   overlays?: GraphicLayer[];
 }
 
+export interface Beat {
+  id: string;
+  sample: number;
+  label: string;
+  strong: boolean;
+  locked: boolean;
+}
+
+export const BEAT_RATE = 48000;
+
 export interface Project {
   id: string;
   name: string;
@@ -286,6 +307,7 @@ export interface Project {
   assets: MediaAsset[];
   motionScenes?: { schemaVersion: number; scenes: MotionScene[] };
   markers: Marker[];
+  beats?: Beat[];
   captions: CaptionItem[];
   captionStyle: CaptionStyle;
   captionsHidden: boolean;

@@ -55,6 +55,7 @@ import { useI18n } from "../i18n";
 interface InspectorProps {
   project: Project;
   sceneEditor?: React.ReactNode;
+  beatEditor?: React.ReactNode;
   runtime: RuntimeInfo;
   voices: VoiceInfo[];
   fonts: FontInfo[];
@@ -188,6 +189,7 @@ const ColorWheel: React.FC<{
 export const Inspector: React.FC<InspectorProps> = ({
   project,
   sceneEditor,
+  beatEditor,
   runtime,
   voices,
   fonts,
@@ -1386,7 +1388,8 @@ export const Inspector: React.FC<InspectorProps> = ({
         )}
 
         {/* TAB 1: CONTEXTUAL INSPECTOR */}
-        {tab === "inspector" && selectedCaption && (
+        {tab === "inspector" && beatEditor}
+        {tab === "inspector" && !beatEditor && selectedCaption && (
           <div>
             <div className="section-title">{t.selectedCaptionTitle}</div>
             <div className="field">
@@ -1448,7 +1451,7 @@ export const Inspector: React.FC<InspectorProps> = ({
           </div>
         )}
 
-        {tab === "inspector" && !selectedCaption && !selectedClip && (
+        {tab === "inspector" && !beatEditor && !selectedCaption && !selectedClip && (
           <div>
             <div className="section-title">{t.seqSettings}</div>
             <div className="field">
@@ -1518,7 +1521,7 @@ export const Inspector: React.FC<InspectorProps> = ({
           </div>
         )}
 
-        {tab === "inspector" && !selectedCaption && selectedClip && (
+        {tab === "inspector" && !beatEditor && !selectedCaption && selectedClip && (
           <div>
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 4 }}>
               <div

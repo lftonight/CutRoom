@@ -1074,6 +1074,11 @@ fn build_visual_clip_stream(
                     asset.path.clone(),
                 ]);
             } else {
+                // Each scene is a separate stream. Auto threads per decoder would
+                // multiply the frame queue and memory footprint by the shot count.
+                if clip.scene_id.is_some() {
+                    args.extend(["-threads".into(), "2".into()]);
+                }
                 let src_offset = clip.source_start + clip_trim_offset * clip.speed;
                 let src_read_dur = (total_dur * clip.speed + 0.35).max(0.1);
                 args.extend([
@@ -1100,7 +1105,7 @@ fn build_visual_clip_stream(
             chain.push("setpts=PTS-STARTPTS".into());
 
             let has_mask = clip.mask.as_ref().map(|m| m.enabled).unwrap_or(false);
-            if req.shape == "original" && !has_mask && (static_scale - 1.0).abs() < 0.01 {
+            if (req.shape == "original" || clip.scene_id.is_some()) && !has_mask && (static_scale - 1.0).abs() < 0.01 {
                 chain.push(format!(
                     "scale={layer_w}:{layer_h}:force_original_aspect_ratio=decrease,pad={layer_w}:{layer_h}:(ow-iw)/2:(oh-ih)/2:color=black"
                 ));
@@ -1306,7 +1311,8 @@ where
     let mut prepared;
     let _motion_sources;
     let project = if project.clips.iter().any(|c| c.scene_id.is_some()) {
-        on_state("Rendering motion scenes");
+        // This is the job state shared by the GUI, MCP and cancellation path.
+        on_state("running");
         prepared = project.clone();
         if *cancel_rx.borrow() { return Err(anyhow!("Cancelled")); }
         _motion_sources = tokio::select! {
@@ -1385,6 +1391,9 @@ where
         "error".into(),
         "-y".into(),
     ];
+    if project.clips.iter().any(|clip| clip.scene_id.is_some()) {
+        args.extend(["-filter_complex_threads".into(), "4".into()]);
+    }
     let mut filter_parts: Vec<String> = Vec::new();
     let mut next_input_idx: usize = 0;
 
@@ -1743,7 +1752,8 @@ where
                 let vis_start = clip.start.max(range_start);
                 let vis_end = clip.end().min(range_end);
                 let vis_dur = (vis_end - vis_start).max(0.02);
-                let tl_offset_ms = ((vis_start - range_start).max(0.0) * 1000.0).round() as u64;
+                let at_sample = |seconds: f64| (seconds.max(0.0) * 48_000.0).round() as u64;
+                let delay = at_sample(vis_start - range_start);
                 let src_offset =
                     clip.source_start + (vis_start - clip.start).max(0.0) * clip.speed;
                 let src_read_dur = (vis_dur * clip.speed + 0.25).max(0.1);
@@ -1752,7 +1762,7 @@ where
                 next_input_idx += 1;
                 args.extend([
                     "-ss".into(),
-                    format!("{src_offset:.4}"),
+                    format!("{src_offset:.9}"),
                     "-t".into(),
                     format!("{src_read_dur:.4}"),
                     "-i".into(),
@@ -1762,7 +1772,7 @@ where
                 let mut achain = vec![
                     "aformat=sample_rates=48000:channel_layouts=stereo".to_string(),
                     atempo_chain(clip.speed),
-                    format!("atrim=duration={vis_dur:.4}"),
+                    format!("atrim=end_sample={}", at_sample(vis_dur)),
                     "asetpts=PTS-STARTPTS".to_string(),
                 ];
 
@@ -1780,11 +1790,11 @@ where
                         clip.fade_out.min(vis_dur)
                     ));
                 }
-                if tl_offset_ms > 0 {
-                    achain.push(format!("adelay={tl_offset_ms}|{tl_offset_ms}"));
+                if delay > 0 {
+                    achain.push(format!("adelay={delay}S:all=1"));
                 }
-                achain.push(format!("apad=whole_dur={export_dur:.4}"));
-                achain.push(format!("atrim=duration={export_dur:.4}"));
+                achain.push(format!("apad=whole_len={}", at_sample(export_dur)));
+                achain.push(format!("atrim=end_sample={}", at_sample(export_dur)));
 
                 let lbl = format!("aclip{audio_idx}");
                 filter_parts.push(format!("[{input_idx}:a]{}[{lbl}]", achain.join(",")));

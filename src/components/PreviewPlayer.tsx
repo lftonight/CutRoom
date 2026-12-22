@@ -247,12 +247,13 @@ function computeTextAnimation(
 /** Individual hardware-decoded video layer (allows true multi-track PiP!) */
 const VideoLayerElement: React.FC<{
   clip: Clip;
+  beatSync: boolean;
   mediaUrl: string;
   playhead: number;
   isPlaying: boolean;
   filterCss: string;
   zoomStyle: React.CSSProperties;
-}> = ({ clip, mediaUrl, playhead, isPlaying, filterCss, zoomStyle }) => {
+}> = ({ clip, mediaUrl, playhead, isPlaying, filterCss, zoomStyle, beatSync }) => {
   const ref = useRef<HTMLVideoElement | null>(null);
   const loadedUrl = useRef<string>("");
 
@@ -286,7 +287,7 @@ const VideoLayerElement: React.FC<{
         }
       }
     } else {
-      if (drift > 0.18) {
+      if (drift > (beatSync ? (el.paused ? 0.001 : 0.090) : 0.18)) {
         try {
           el.currentTime = desired;
         } catch {
@@ -295,7 +296,7 @@ const VideoLayerElement: React.FC<{
       }
       if (el.paused) el.play().catch(() => {});
     }
-  }, [clip, mediaUrl, playhead, isPlaying]);
+  }, [clip, mediaUrl, playhead, isPlaying, beatSync]);
 
   return (
     <video
@@ -316,13 +317,14 @@ const VideoLayerElement: React.FC<{
 
 /** Individual audio track stream (enables simultaneous voice + BGM + real-time auto-ducking!) */
 const AudioTrackPlayer: React.FC<{
+  beatSync: boolean;
   clip: Clip | null;
   track: Track;
   mediaBaseUrl: string;
   playhead: number;
   isPlaying: boolean;
   isDucked: boolean;
-}> = ({ clip, track, mediaBaseUrl, playhead, isPlaying, isDucked }) => {
+}> = ({ clip, track, mediaBaseUrl, playhead, isPlaying, isDucked, beatSync }) => {
   const ref = useRef<HTMLAudioElement | null>(null);
   const loadedUrl = useRef<string>("");
 
@@ -353,7 +355,9 @@ const AudioTrackPlayer: React.FC<{
     if (!isPlaying) {
       if (!el.paused) el.pause();
     } else {
-      if (drift > 0.16) {
+      // A 125 ms accent move must not fall inside the old resume tolerance.
+      // Do not keep seeking a decoder while it is still buffering.
+      if (drift > (beatSync ? (el.paused ? 0.001 : 0.090) : 0.16) && (!beatSync || !el.seeking || el.paused)) {
         try {
           el.currentTime = desired;
         } catch {
@@ -362,7 +366,7 @@ const AudioTrackPlayer: React.FC<{
       }
       if (el.paused) el.play().catch(() => {});
     }
-  }, [clip, track, mediaBaseUrl, playhead, isPlaying, isDucked]);
+  }, [clip, track, mediaBaseUrl, playhead, isPlaying, isDucked, beatSync]);
 
   return <audio ref={ref} preload="auto" />;
 };
@@ -582,6 +586,7 @@ export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
               >
                 {clip.kind === "video" && (
                   <VideoLayerElement
+                    beatSync={!!project.beats?.length}
                     key={clip.sceneId ? clip.assetId : undefined}
                     clip={clip}
                     mediaUrl={mediaUrl}
@@ -781,6 +786,7 @@ export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
           {/* Simultaneous Audio Track Players with Live Ducking */}
           {audibleAudioLanes.map((lane) => (
             <AudioTrackPlayer
+              beatSync={!!project.beats?.length}
               key={lane.track.id}
               clip={lane.clip}
               track={lane.track}

@@ -11,12 +11,12 @@ use std::{collections::HashSet, path::Path};
 pub fn prepare(p: &Project, s: &Scene) -> Result<()> {
     let mut seen = HashSet::new();
     for l in s.overlays.iter().filter(|l| l.visible && l.kind == "image") {
-        if !seen.insert((&l.asset_id, &l.hash)) {
-            continue;
+        if seen.insert((&l.asset_id, &l.hash)) {
+            let a = p.asset(&l.asset_id).context("MISSING_ASSET: image layer")?;
+            ensure!(a.kind == MediaKind::Image, "Expected imported PNG");
+            motion_raster::prepare_png(&l.hash, Path::new(&a.path))?;
         }
-        let a = p.asset(&l.asset_id).context("MISSING_ASSET: image layer")?;
-        ensure!(a.kind == MediaKind::Image, "Expected imported PNG");
-        motion_raster::prepare_png(&l.hash, Path::new(&a.path))?;
+        motion_raster::prepare_growth(l)?;
     }
     Ok(())
 }
@@ -44,7 +44,8 @@ pub fn edit(s: &mut Scene, op: &Value) -> Result<()> {
             let field = op["field"].as_str().context("No field")?;
             let mut raw = serde_json::to_value(&*l)?;
             ensure!(
-                !matches!(field, "id" | "type") && raw.get(field).is_some(),
+                !matches!(field, "id" | "type") && (raw.get(field).is_some()
+                    || (field == "growth" && l.kind == "image")),
                 "Unknown or immutable layer field"
             );
             raw[field] = op.get("value").context("No value")?.clone();

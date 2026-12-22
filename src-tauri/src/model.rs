@@ -687,6 +687,10 @@ pub struct Project {
     /// Keep unsupported scene versions intact when editing unrelated clips.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub motion_scenes: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub beats: Vec<crate::beat_edit::Beat>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub beat_edits: Vec<crate::beat_edit::Render>,
     #[serde(default)]
     pub markers: Vec<Marker>,
     #[serde(default)]
@@ -720,6 +724,8 @@ impl Default for Project {
             clips: Vec::new(),
             assets: Vec::new(),
             motion_scenes: None,
+            beats: Vec::new(),
+            beat_edits: Vec::new(),
             markers: Vec::new(),
             captions: Vec::new(),
             caption_style: CaptionStyle::default(),
@@ -2264,6 +2270,9 @@ impl EditorStore {
         if !self.project.assets.iter().any(|a| a.id == asset_id) {
             return Err(format!("Media asset not found: {asset_id}"));
         }
+        if self.project.beat_edits.iter().any(|r| r.source_id == asset_id) {
+            return Err("Remove the retimed audio before removing its original source".into());
+        }
         if let Some(rows) = self.project.motion_scenes.as_ref().and_then(|t| t["scenes"].as_array()) {
             let active: HashSet<_> = self.project.clips.iter().filter_map(|c| c.scene_id.as_deref()).collect();
             if rows.iter().any(|row| {
@@ -2272,9 +2281,19 @@ impl EditorStore {
             }) {
                 return Err("Asset is the background of a motion scene on the timeline".into());
             }
+            // A hidden layer may be switched back on after reopening.
+            if rows.iter().any(|row| {
+                row["id"].as_str().is_some_and(|id| active.contains(id))
+                    && row["overlays"].as_array().is_some_and(|layers| {
+                        layers.iter().any(|l| l["assetId"].as_str() == Some(asset_id))
+                    })
+            }) {
+                return Err("Remove the image layer from the motion scene first".into());
+            }
         }
         self.push_undo();
         self.project.assets.retain(|a| a.id != asset_id);
+        self.project.beat_edits.retain(|r| r.asset_id != asset_id);
         let before = self.project.clips.len();
         self.project
             .clips

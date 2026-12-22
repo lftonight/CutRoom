@@ -19,7 +19,7 @@ use uuid::Uuid;
 
 pub const CHUNK_FRAMES: u32 = 30;
 // Bump when rasterization, color handling, or either encoder preset changes.
-const PIPELINE: &str = "motion-v1/rgba8-srgb-straight/h264-v1";
+const PIPELINE: &str = "motion-v2/rgba8-srgb-straight/h264-v1";
 
 pub fn enabled() -> bool {
     !matches!(

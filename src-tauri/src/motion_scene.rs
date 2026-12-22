@@ -137,7 +137,7 @@ pub fn validate(scene: &Scene) -> Result<()> {
     );
     let layer = &scene.layers[0];
     ensure!(valid_id(&layer.id), "INVALID_LAYER_ID");
-    ensure!(scene.overlays.len() <= 48, "Too many graphic layers");
+    ensure!(scene.overlays.len() <= 160, "Too many graphic layers");
     let mut names = HashSet::from([&layer.id]);
     for item in &scene.overlays {
         item.validate(scene.duration_frames, &layer.id)?;

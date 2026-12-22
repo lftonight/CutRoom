@@ -28,6 +28,7 @@ import {
 import { useI18n } from "./i18n";
 import {
   AgentCursorPayload,
+  BEAT_RATE,
   CaptionStyle,
   ClipMask,
   ClipMotion,
@@ -50,6 +51,7 @@ import {
 import { PreviewPlayer } from "./components/PreviewPlayer";
 import { PendingAssetDrop, Timeline } from "./components/Timeline";
 import { Inspector } from "./components/Inspector";
+import { BeatEditor } from "./components/BeatEditor";
 import { AddMotionScene, SceneInspector } from "./components/MotionScene";
 import { ExportModal } from "./components/ExportModal";
 import { StudioWall } from "./components/StudioWall";
@@ -72,6 +74,13 @@ export default function App() {
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
   const [selectedCaptionId, setSelectedCaptionId] = useState<string | null>(null);
+  const [beatId, setBeatId] = useState<string>();
+  const [beatClipId, setBeatClipId] = useState<string>();
+  const audition = useRef<{ end: number; returnTo: number } | null>(null);
+  useEffect(() => {
+    setBeatId(undefined);
+    audition.current = null;
+  }, [snap?.sessionId, snap?.project.id]);
   const [pickingFocus, setPickingFocus] = useState<boolean>(false);
   const [zoomFocus, setZoomFocus] = useState<{ x: number; y: number }>({ x: 0.5, y: 0.5 });
   const [exportOpen, setExportOpen] = useState<boolean>(false);
@@ -527,7 +536,7 @@ export default function App() {
   }, [applySnap, flash, t]);
 
   useEffect(() => {
-    if (!isPlaying) return;
+    if (!isPlaying) { audition.current = null; return; }
     let raf = 0;
     let lastTs = performance.now();
 
@@ -536,6 +545,15 @@ export default function App() {
       lastTs = now;
       const maxDur = Math.max(0.1, durationRef.current);
       const next = playheadRef.current + dt;
+      if (audition.current && next >= Math.min(maxDur, audition.current.end)) {
+        const pos = audition.current.returnTo;
+        audition.current = null;
+        playheadRef.current = pos;
+        setPlayhead(pos);
+        setIsPlaying(false);
+        invoke("set_playhead_cmd", { time: pos }).catch(() => {});
+        return;
+      }
       if (next >= maxDur) {
         playheadRef.current = maxDur;
         setPlayhead(maxDur);
@@ -553,6 +571,7 @@ export default function App() {
   }, [isPlaying]);
 
   const seek = useCallback((t: number) => {
+    audition.current = null;
     const clamped = Math.max(0, t);
     playheadRef.current = clamped;
     setPlayhead(clamped);
@@ -979,6 +998,20 @@ export default function App() {
       ? "human"
       : "agent";
   const activeAgentLabel = activeSessionMeta?.agentName || snap.agentName || "Agent";
+  const openBeat = (id?: string) => {
+    const beats = snap.project.beats ?? [];
+    const at = playheadRef.current * BEAT_RATE;
+    const nearest = beats.length ? beats.reduce((a, b) =>
+      Math.abs(a.sample - at) <= Math.abs(b.sample - at) ? a : b) : undefined;
+    const target = id ? beats.find(b => b.id === id) : nearest;
+    setIsPlaying(false);
+    setBeatId(target?.id ?? "");
+    if (beatId === undefined) setBeatClipId(selectedClip?.kind === "audio" ? selectedClip.id : undefined);
+    setSelectedClipId(null);
+    setInspectorTab("inspector");
+    setSelectedCaptionId(null);
+    if (id && target) seek(target.sample / BEAT_RATE);
+  };
   const sceneProps = {
     project: snap.project,
     sessionId: snap.sessionId ?? activeSid,
@@ -992,6 +1025,7 @@ export default function App() {
       if (current?.sessionId !== snapshot.sessionId || current?.project.id !== snapshot.project.id) return;
       applySnap(snapshot);
       setIsPlaying(false);
+      setBeatId(undefined);
       setSelectedCaptionId(null);
       setSelectedClipId(clipId);
       setInspectorTab("inspector");
@@ -1523,6 +1557,28 @@ export default function App() {
         />
 
         <Inspector
+          beatEditor={beatId !== undefined && (
+            <BeatEditor key={activeSid + snap.project.id} project={snap.project} sessionId={snap.sessionId ?? activeSid}
+              clip={snap.project.clips.find(c => c.id === beatClipId) ?? null}
+              beatId={beatId} playhead={playhead} isPlaying={isPlaying}
+              onSelect={openBeat} onClose={() => { setBeatId(undefined); setIsPlaying(false); }}
+              onListen={at => {
+                if (isPlaying) { setIsPlaying(false); seek(at); return; }
+                seek(Math.max(0, at - 1.2));
+                audition.current = { returnTo: at, end: at + 1.2 };
+                setIsPlaying(true);
+              }}
+              onCommit={(s, id, at) => {
+                const current = currentSnap.current;
+                if (!current || current.sessionId !== s.sessionId || current.project.id !== s.project.id) return;
+                applySnap(s);
+                setIsPlaying(false);
+                setBeatId(previous => previous === beatId ? id : previous);
+                seek(at);
+                flash(t.beat.changed);
+              }}
+            />
+          )}
           sceneEditor={selectedClip?.sceneId && (
             <SceneInspector key={activeSid + snap.project.id} {...sceneProps} clip={selectedClip} />
           )}
@@ -1708,6 +1764,8 @@ export default function App() {
       </div>
 
       <Timeline
+        activeBeat={inspectorTab === "inspector" ? beatId : undefined}
+        onOpenBeat={openBeat}
         project={snap.project}
         mediaBaseUrl={snap.runtime.mediaBaseUrl}
         playhead={playhead}
@@ -1717,10 +1775,11 @@ export default function App() {
         draggingAsset={draggingAsset}
         pendingDropRef={pendingDropRef}
         onSelectClip={(id) => {
+          if (id) setBeatId(undefined);
           setSelectedClipId(id);
           if (id && snap.project.clips.some(c => c.id === id && c.sceneId)) setInspectorTab("inspector");
         }}
-        onSelectCaption={setSelectedCaptionId}
+        onSelectCaption={id => { if (id) setBeatId(undefined); setSelectedCaptionId(id); }}
         onSeek={seek}
         onMoveClip={(clipId, start, trackRef) =>
           invoke<Snapshot>("move_clip_cmd", {

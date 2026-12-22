@@ -8,7 +8,10 @@ use std::{
     path::Path,
     sync::{Arc, Mutex},
 };
+mod growth;
+pub use growth::Growth;
 mod typography;
+mod accents;
 mod waves;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -114,6 +117,8 @@ pub struct Overlay {
     #[serde(default)]
     pub path: Vec<Point>,
     pub mask: Option<Mask>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub growth: Option<Growth>,
     #[serde(default)]
     pub type_frames: u32,
     #[serde(default)]
@@ -153,7 +158,7 @@ impl Overlay {
         ensure!(
             matches!(
                 self.kind.as_str(),
-                "text" | "cursor" | "waves" | "panel" | "iris" | "gradient" | "pointer" | "image"
+                "text" | "cursor" | "waves" | "panel" | "iris" | "gradient" | "pointer" | "image" | "stroke" | "meter"
             ),
             "Unknown layer type"
         );
@@ -202,6 +207,10 @@ impl Overlay {
                     && self.hash.as_bytes().iter().all(u8::is_ascii_hexdigit),
                 "PNG asset requires a SHA-256 fingerprint"
             );
+        }
+        if let Some(g) = &self.growth {
+            ensure!(self.kind == "image", "Only image layers can grow");
+            g.validate()?;
         }
         hex(&self.color)?;
         hex(&self.color2)?;
@@ -257,7 +266,7 @@ impl Overlay {
             mix(self.x, self.to_x.unwrap_or(self.x), u),
             mix(self.y, self.to_y.unwrap_or(self.y), u),
         );
-        if !self.path.is_empty() {
+        if self.kind != "stroke" && !self.path.is_empty() {
             let time = t + self.clock_offset;
             let i = self.path.partition_point(|p| p.frame <= time);
             let a = &self.path[i.saturating_sub(1)];
@@ -428,11 +437,29 @@ pub fn prepare_png(key: &str, path: &Path) -> Result<()> {
     }
     Ok(())
 }
-fn picture(c: &mut Canvas, l: &Overlay, x: f64, y: f64, s: f64) -> Result<()> {
+/// Validate explicit seeds even when the first visible frame is a hold frame.
+pub fn prepare_growth(layer: &Overlay) -> Result<()> {
+    if let Some(g) = &layer.growth {
+        let img = sprite(&layer.hash).context("MISSING_ASSET: preload PNG")?;
+        g.map(&layer.hash, &img)?;
+    }
+    Ok(())
+}
+fn picture(c: &mut Canvas, l: &Overlay, x: f64, y: f64, s: f64, t: u32) -> Result<()> {
     let img = sprite(&l.hash).context("MISSING_ASSET: preload PNG")?;
+    let reveal = match &l.growth {
+        Some(_) if t == 0 => return Ok(()),
+        Some(g) if t < g.frames - 1 => Some(g.reveal(&l.hash, &img, t)?),
+        _ => None,
+    };
     let (w, h) = (img.w, img.h);
     let zoom = s * (if l.width > 0. { l.width / w as f64 } else { 1. });
     let (xs, ys) = c.bounds(x, y, w as f64 * zoom / 2., h as f64 * zoom / 2.);
+    if l.style == "card" {
+        let (hw,hh)=(w as f64 * zoom * 0.57,h as f64 * zoom * 0.54);
+        c.rounded(x+2.,y+3.,hw+1.,hh+1.,7.,[210,220,229]);
+        c.rounded(x,y,hw,hh,7.,hex(&l.color)?);
+    }
     for j in ys {
         let v = ((j as f64 + 0.5 - y) / zoom + h as f64 * 0.5 - 0.5).clamp(0., (h - 1) as f64);
         let top = v as usize;
@@ -452,17 +479,32 @@ fn picture(c: &mut Canvas, l: &Overlay, x: f64, y: f64, s: f64) -> Result<()> {
                 (r + b, fu * fv),
             ] {
                 let px = &img.rgba[p + o..p + o + 4];
-                let a = q * px[3] as f64;
+                if px[3] == 0 || q == 0. {
+                    continue;
+                }
+                let mut a = q * px[3] as f64;
+                // Multiply the *source* alpha before bilinear filtering. No color
+                // should bleed from an unrevealed pixel into a revealed neighbor.
+                if let Some(mask) = &reveal {
+                    a *= mask.coverage((p + o) / 4);
+                }
                 for k in 0..3 {
                     rgba[k] += px[k] as f64 * a;
                 }
                 rgba[3] += a;
             }
             if rgba[3] > 0. {
+                let tint = |k: usize| {
+                    let color = rgba[k] / rgba[3];
+                    if l.style == "shade" {
+                        color * c.buf[(j * c.w + i) * 4 + k] as f64 / 255.
+                    } else { color }
+                };
+                let rgb = std::array::from_fn(|k| (tint(k) + 0.5) as u8);
                 c.paint(
                     i,
                     j,
-                    std::array::from_fn(|k| (rgba[k] / rgba[3] + 0.5) as u8),
+                    rgb,
                     rgba[3] / 255.,
                     false,
                 )
@@ -499,9 +541,10 @@ pub fn draw(
     };
     let col = hex(&l.color)?;
     match l.kind.as_str() {
+        "stroke" | "meter" => accents::draw(&mut c, l, x, y, s, t, col)?,
         "text" => typography::draw(&mut c, l, x, y, s, t)?,
         "waves" => waves::draw(&mut c, l, x, y, t as f64 / fps)?,
-        "image" => picture(&mut c, l, x, y, s)?,
+        "image" => picture(&mut c, l, x, y, s, t)?,
         "cursor" => {
             if t % 30 < 18 {
                 c.rounded(x, y, l.width * 0.5, l.height * 0.5, l.radius, col)

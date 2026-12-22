@@ -25,7 +25,7 @@ fn clip<'a>(p: &'a Project, a: &Value) -> Result<&'a Clip> {
 fn scene(p: &Project, c: &Clip) -> Result<Scene> {
     motion::get_scene(p, c.scene_id.as_deref().context("NO_TARGET: scene")?)
 }
-fn replay(s: &crate::model::EditorStore, id: &str, payload: &str) -> Result<Option<Value>> {
+pub(crate) fn replay(s: &crate::model::EditorStore, id: &str, payload: &str) -> Result<Option<Value>> {
     for (k, body, result) in &s.scene_requests {
         if k == id {
             ensure!(body == payload, "REQUEST_ID_REUSED");
@@ -603,7 +603,7 @@ pub async fn save(state: &SharedState, path: &str, flat: bool) -> Result<(), Str
 }
 
 pub async fn restore(state: &SharedState, p: &mut Project) -> Result<(), String> {
-    if p.clips.iter().any(|c| c.scene_id.is_some()) {
+    if p.clips.iter().any(|c| c.scene_id.is_some()) || !p.beat_edits.is_empty() {
         // Resolve relocated project media from its own inputs directory only.
         // Never turn an arbitrary cache file into an authored source.
         if let Some(base) = p
@@ -637,6 +637,7 @@ pub async fn restore(state: &SharedState, p: &mut Project) -> Result<(), String>
             .ffmpeg_path
             .clone()
             .ok_or("FFmpeg not found")?;
+        crate::beat_edit::restore(&ff, p).await.map_err(|e| format!("{e:#}"))?;
         NAMESPACE
             .scope(state.session_id.clone(), render::materialize(&ff, p, false))
             .await

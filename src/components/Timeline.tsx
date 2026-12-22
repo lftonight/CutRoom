@@ -12,6 +12,7 @@ import {
   Unlock,
   Plus,
   Diamond,
+  Music2,
   Sparkles,
   Captions,
   FileText,
@@ -21,6 +22,7 @@ import {
 } from "lucide-react";
 import {
   CaptionItem,
+  BEAT_RATE,
   Clip,
   MediaAsset,
   Project,
@@ -41,6 +43,8 @@ interface TimelineProps {
   mediaBaseUrl: string;
   playhead: number;
   duration: number;
+  activeBeat?: string;
+  onOpenBeat: (id?: string) => void;
   selectedClipId: string | null;
   selectedCaptionId: string | null;
   draggingAsset: { asset: MediaAsset; x: number; y: number } | null;
@@ -87,13 +91,14 @@ type DragState =
 
 const ROW_HEIGHT = 54;
 const CAPTION_ROW_HEIGHT = 30;
-const RULER_HEIGHT = 24;
 
 export const Timeline: React.FC<TimelineProps> = ({
   project,
   mediaBaseUrl,
   playhead,
   duration,
+  activeBeat,
+  onOpenBeat,
   selectedClipId,
   selectedCaptionId,
   draggingAsset,
@@ -122,6 +127,17 @@ export const Timeline: React.FC<TimelineProps> = ({
   const timelineBodyRef = useRef<HTMLDivElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const headersRef = useRef<HTMLDivElement | null>(null);
+  const hasBeats = !!project.beats?.length;
+  const rulerHeight = hasBeats ? 40 : 24;
+  const beat = project.beats?.find(b => b.id === activeBeat);
+  const beatX = beat && beat.sample * pps / BEAT_RATE;
+  React.useEffect(() => {
+    const el = scrollRef.current;
+    if (!el || beatX == null) return;
+    if (beatX < el.scrollLeft + 10 || beatX > el.scrollLeft + el.clientWidth - 10) {
+      el.scrollLeft = Math.max(0, beatX - el.clientWidth / 2);
+    }
+  }, [beatX]);
 
   const orderedTracks = useMemo(() => {
     const videos = project.tracks.filter((t) => t.kind === "video").reverse();
@@ -154,8 +170,9 @@ export const Timeline: React.FC<TimelineProps> = ({
       pts.add(c.start + c.duration);
     }
     for (const m of project.markers) pts.add(m.time);
+    for (const b of project.beats ?? []) pts.add(b.sample / BEAT_RATE);
     return Array.from(pts);
-  }, [project.clips, project.markers, playhead]);
+  }, [project.clips, project.markers, project.beats, playhead]);
 
   const applySnap = (rawTime: number): number => {
     const thresholdSec = 8 / pps;
@@ -233,7 +250,7 @@ export const Timeline: React.FC<TimelineProps> = ({
       draggingAsset.y -
       scrollRect.top +
       scrollEl.scrollTop -
-      RULER_HEIGHT -
+      rulerHeight -
       CAPTION_ROW_HEIGHT;
     const rowIdx = Math.floor(relY / ROW_HEIGHT);
     const hoveredTrack =
@@ -271,7 +288,7 @@ export const Timeline: React.FC<TimelineProps> = ({
       duration: previewDur,
       name: draggingAsset.asset.name,
     };
-  }, [draggingAsset, orderedTracks, pps, project.tracks, snapPoints, pendingDropRef]);
+  }, [draggingAsset, orderedTracks, pps, project.tracks, snapPoints, pendingDropRef, rulerHeight]);
 
   const handleRulerMouseDown = (e: React.MouseEvent) => {
     e.preventDefault();
@@ -527,9 +544,12 @@ export const Timeline: React.FC<TimelineProps> = ({
 
       <div ref={timelineBodyRef} className="timeline-body">
         <div className="track-headers">
-          <div className="ruler-corner">
-            <span>{t.tracksLabel}</span>
-            <span className="tabular">{orderedTracks.length + 1}</span>
+          <div className="ruler-corner" style={{height: rulerHeight}}>
+            <span>{t.tracksLabel} {orderedTracks.length + 1}</span>
+            <button data-agent-target="beat-open" className="beat-open" title={t.beat.title}
+              aria-pressed={activeBeat != null} onClick={() => onOpenBeat()}>
+              <Music2 size={12} aria-hidden /> {t.beat.open}
+            </button>
           </div>
           <div ref={headersRef} style={{ flex: 1, overflow: "hidden" }}>
             {/* Dedicated CC Caption Track Header */}
@@ -648,7 +668,7 @@ export const Timeline: React.FC<TimelineProps> = ({
               data-agent-target="timeline-ruler"
               onMouseDown={handleRulerMouseDown}
               style={{
-                height: RULER_HEIGHT,
+                height: rulerHeight,
                 position: "sticky",
                 top: 0,
                 zIndex: 20,
@@ -711,7 +731,28 @@ export const Timeline: React.FC<TimelineProps> = ({
                   }}
                 />
               ))}
+              {hasBeats && <div className="beat-strip">
+                {project.beats!.map((b, i) => {
+                  const name = [b.label, (b.sample / BEAT_RATE).toFixed(3) + "s",
+                    b.strong && t.beat.strong, b.locked && t.beat.locked].filter(Boolean).join(" · ");
+                  return <button key={b.id} data-beat-id={b.id} className="beat-pin"
+                    aria-pressed={b.id === activeBeat} aria-label={name} title={name}
+                    data-strong={b.strong} tabIndex={(beat ? b.id === beat.id : i === 0) ? 0 : -1}
+                    style={{left: Math.max(0, b.sample * pps / BEAT_RATE - 6)}}
+                    onMouseDown={e => e.stopPropagation()}
+                    onKeyDown={e => {
+                      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+                      e.stopPropagation();
+                      e.preventDefault();
+                      const next = e.key === "ArrowLeft" ? e.currentTarget.previousElementSibling : e.currentTarget.nextElementSibling;
+                      if (next instanceof HTMLButtonElement) { next.focus(); next.click(); }
+                    }}
+                    onClick={e => { e.stopPropagation(); onOpenBeat(b.id); }}
+                  ><Diamond size={10} aria-hidden /></button>;
+                })}
+              </div>}
             </div>
+            {beatX != null && <div className="beat-guide" style={{left:beatX}} aria-hidden />}
 
             {/* CC Caption Track Lane */}
             <div
@@ -860,6 +901,11 @@ export const Timeline: React.FC<TimelineProps> = ({
 
                     const asset = c.assetId ? assetMap.get(c.assetId) : undefined;
                     const waveform = c.kind === "audio" ? asset?.waveform ?? [] : [];
+                    const sourceOffset = c.sourceStart + (drag?.mode === "trim-left" && drag.clip.id === c.id
+                      ? (displayStart - c.start) * c.speed : 0);
+                    const waveView = asset && asset.duration > 0 && displayDur > 0 && c.speed > 0
+                      ? `${100 * sourceOffset / asset.duration} 0 ${100 * displayDur * c.speed / asset.duration} 28`
+                      : "0 0 100 28";
                     const zooms = c.transform?.zoomMoves ?? [];
                     const hasFilmstrip =
                       (c.kind === "video" || c.kind === "image") && !!asset?.thumbPath;
@@ -963,7 +1009,7 @@ export const Timeline: React.FC<TimelineProps> = ({
                         {/* Silver area waveform for Audio clips */}
                         {wavePolygon && (
                           <svg
-                            viewBox="0 0 100 28"
+                            viewBox={waveView}
                             preserveAspectRatio="none"
                             style={{
                               position: "absolute",

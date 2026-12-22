@@ -1,4 +1,5 @@
 pub mod ffmpeg;
+pub mod beat_edit;
 pub mod fonts;
 pub mod mcp;
 pub mod model;
@@ -201,9 +202,12 @@ async fn motion_action(
     studio: State<'_, StudioManager>,
 ) -> Result<serde_json::Value, String> {
     let state = studio.get_session(&session_id).await.ok_or("Session closed")?;
-    let mut result = motion_edit::execute(&state, &action, &args, true)
-        .await.map_err(|e| format!("{e:#}"))?;
-    if matches!(action.as_str(), "scene_create" | "scene_patch") && result["dryRun"] == false {
+    let mut result = if action == "beat_patch" {
+        beat_edit::execute(&state, &args, true).await
+    } else {
+        motion_edit::execute(&state, &action, &args, true).await
+    }.map_err(|e| format!("{e:#}"))?;
+    if matches!(action.as_str(), "scene_create" | "scene_patch" | "beat_patch") && result["dryRun"] == false {
         result["snapshot"] = json!(make_snapshot(&state).await);
     }
     Ok(result)

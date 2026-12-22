@@ -374,7 +374,8 @@ function KeyFields(props: FormProps) {
 }
 
 function GraphicFields(props: FormProps & { layer: GraphicLayer }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
+  const cn = lang === "zh";
   const { scene, layer } = props;
   const overlays = scene.overlays ?? [];
   const index = overlays.indexOf(layer);
@@ -382,15 +383,26 @@ function GraphicFields(props: FormProps & { layer: GraphicLayer }) {
   const pending = { ...layer, ...edits };
   const order = edits.index ?? index;
   const ops = editGraphic(layer, index, edits);
-  const frame = focusFrame(scene, layer);
+  // For timing edits compare inside the interval whose visibility changes.
+  const firstChange = pending.start !== layer.start ? Math.max(pending.start, layer.start) - 1
+    : pending.end !== layer.end ? Math.min(pending.end, layer.end)
+    : pending.growth?.frames !== layer.growth?.frames ? pending.start + Math.floor((pending.growth?.frames ?? 2) / 2)
+    : focusFrame(scene, pending);
+  const frame = Math.min(scene.durationFrames - 1, Math.max(0, Number.isFinite(firstChange) ? firstChange : layer.start));
+  const marks = (props.project.beats ?? []).map(b => ({
+    beat: b,
+    frame: Math.round(((b.sample / 48000 - props.clip.start) * props.clip.speed + props.clip.sourceStart) * scene.fps.num / scene.fps.den)
+  })).filter(m => m.frame >= 0 && m.frame < scene.durationFrames);
+  const [vertex, setVertex] = useState(0);
+  const point = pending.path?.[vertex];
   const dirty = Object.keys(edits).length > 0;
 
-  function number(field: "x" | "y" | "amplitude" | "glow" | "size" | "scale", label: string,
+  function number(field: "x" | "y" | "amplitude" | "glow" | "size" | "scale" | "toX" | "toY" | "toScale" | "opacity" | "start" | "end" | "fadeIn" | "fadeOut" | "typeFrames", label: string,
     fallback: number, min: number, max: number) {
     return (
       <label>
         {label}
-        <input data-scene={field} className="tabular" type="number" min={min} max={max} step="any" required
+        <input data-scene={field} className="tabular" type="number" min={min} max={max} step={["start","end","fadeIn","fadeOut","typeFrames"].includes(field) ? 1 : "any"} required
           value={Number.isNaN(pending[field]) ? "" : pending[field] ?? fallback}
           onChange={ev => setEdits({ ...edits, [field]: ev.currentTarget.valueAsNumber })} />
       </label>
@@ -433,13 +445,51 @@ function GraphicFields(props: FormProps & { layer: GraphicLayer }) {
             {color("color2", t.sceneSecond, "#ff2f1c")}
           </>
         )}
-        {(layer.type === "image" || layer.type === "text") && (
+        {layer.type !== "waves" && (
           <>
             {number("x", "X (px)", scene.width / 2, -65536, 65536)}
             {number("y", "Y (px)", scene.height / 2, -65536, 65536)}
           </>
         )}
         {layer.type === "image" && number("scale", t.sceneImageScale, 1, 0.001, 128)}
+        {layer.type !== "text" && layer.type !== "waves" && layer.type !== "image" && color("color",t.sceneColor,"#ffffff")}
+        <details className="scene-wide motion-time">
+          <summary>{cn ? "时间与动效" : "Timing & animation"}　{pending.start}–{pending.end} f</summary>
+          <div className="scene-values">
+            {number("start",cn?"入点（帧）":"In (frames)",0,0,pending.end-1)}
+            {number("end",cn?"出点（不含）":"End (exclusive)",scene.durationFrames,pending.start+1,scene.durationFrames)}
+            {marks.length > 0 && <label className="scene-wide">{cn?"将入点对齐到音乐拍点":"Align in point to music"}
+              <select data-scene="snap-in" value="" onChange={e=>{if(e.target.value!=="") setEdits({...edits,start:Number(e.target.value)})}}>
+                <option value="">{cn?"选择镜头内的拍点":"Choose a beat in this shot"}</option>
+                {marks.map(({beat,frame:f})=><option key={beat.id} disabled={f >= pending.end} value={f}>{(beat.sample/48000).toFixed(3)} s · {beat.label} · {f} f</option>)}
+              </select>
+            </label>}
+            {number("fadeIn",cn?"淡入帧数":"Fade in (f)",0,0,18000)}
+            {number("fadeOut",cn?"淡出帧数":"Fade out (f)",0,0,18000)}
+            {number("opacity",cn?"不透明度":"Opacity",1,0,1)}
+            {["text","meter"].includes(layer.type) && number("typeFrames",cn?"显现帧数":"Reveal (f)",0,0,18000)}
+            {layer.type!=="waves" && <>
+              {number("toX",cn?"终点 X":"End X",pending.x??0,-65536,65536)}
+              {number("toY",cn?"终点 Y":"End Y",pending.y??0,-65536,65536)}
+              {number("toScale",cn?"终点缩放":"End scale",pending.scale??1,.001,128)}
+            </>}
+            {pending.growth && <label>{cn?"生长帧数":"Growth (f)"}
+              <input data-scene="growth" type="number" step={1} min={2} max={18000} required value={pending.growth.frames}
+                onChange={e=>setEdits({...edits,growth:{...pending.growth!,frames:e.target.valueAsNumber}})} />
+            </label>}
+            {point && <>
+              <label className="scene-wide">{cn?"路径节点":"Path point"}
+                <select data-scene="vertex" value={vertex} onChange={e=>setVertex(Number(e.target.value))}>
+                  {pending.path!.map((p,i)=><option key={i} value={i}>{i+1} · {p.frame} f</option>)}
+                </select>
+              </label>
+              {(["x","y"] as const).map(axis=><label key={axis}>{axis.toUpperCase()} (px)
+                <input data-scene={"vertex-"+axis} type="number" required step="any" min={-65536} max={65536} value={point[axis]}
+                  onChange={e=>setEdits({...edits,path:pending.path!.map((p,i)=>i===vertex?{...p,[axis]:e.target.valueAsNumber}:p)})}/>
+              </label>)}
+            </>}
+          </div>
+        </details>
         <div className="scene-wide scene-layer-options">
           <label className="scene-all">
             <input type="checkbox" data-scene="visible" checked={pending.visible !== false}

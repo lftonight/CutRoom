@@ -4,7 +4,8 @@ export type Geometry = "x" | "y" | "rx";
 export type Scope = "one" | "smooth" | "all";
 export type Operation = Record<string, unknown>;
 export type GraphicEdits = Partial<Pick<GraphicLayer,
-  "visible" | "text" | "color" | "color2" | "amplitude" | "glow" | "x" | "y" | "size" | "scale"
+  "visible" | "text" | "color" | "color2" | "amplitude" | "glow" | "x" | "y" | "size" | "scale" |
+  "opacity" | "start" | "end" | "fadeIn" | "fadeOut" | "toX" | "toY" | "toScale" | "typeFrames" | "growth" | "path" | "assetId" | "hash"
 >> & { index?: number };
 
 // Taper the edit itself. Interpolating the resulting keys at playback time belongs to Rust.

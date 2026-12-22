@@ -596,6 +596,13 @@ pub fn mcp_tool_definitions() -> Vec<Value> {
         fields
     };
     vec![
+        tool_def("beat_patch", "Edit 48000 Hz timeline beats atomically. put adds or edits a marker. shift moves an audible accent and marker between adjacent beats. snap aligns an unlinked audio clip start to a beat. Read beats and projectRev via get_project.",
+            with_identity(json!({"dry_run":{"type":"boolean"},"ops":{"type":"array","minItems":1,"maxItems":256,
+                "items":{"type":"object","properties":{"op":{"enum":["put","delete","shift","snap"]},
+                  "id":{"type":"string"},"clip_id":{"type":"string"},"sample":{"type":"integer","minimum":0},
+                  "beat":{"type":"object","properties":{"id":{"type":"string"},"label":{"type":"string"},
+                  "sample":{"type":"integer","minimum":0},"strong":{"type":"boolean"},"locked":{"type":"boolean"}},"required":["id","sample"]}},
+                  "required":["op"]}}})), &["project_id","expected_rev","request_id","dry_run","ops"], false),
         tool_def("scene_inspect", "Read the current project revision and, optionally, one clip's editable scene.",
             json!({"project_id":{"type":"string"},"clip_id":{"type":"string"}}), &[], true),
         tool_def("scene_create", "Insert an editable scene into a free range. Supply scene or select the ring or vibe template.",
@@ -1833,7 +1840,7 @@ async fn mcp_handler(
                 ) || (name == "scene_job" && args["action"] == "status");
 
                 // Scene workers may not circumvent human takeover.
-                let bypass = !name.starts_with("scene_") && args["_force"].as_bool() == Some(true);
+                let bypass = !name.starts_with("scene_") && name != "beat_patch" && args["_force"].as_bool() == Some(true);
                 let human_locked = if !is_readonly_poll && !bypass {
                     let meta = state.session_meta.lock().await;
                     meta.control_mode == "human"
@@ -2074,6 +2081,11 @@ async fn execute_mcp_tool(
     args: Value,
 ) -> Result<Vec<Value>, String> {
     match name {
+        "beat_patch" => {
+            let v = crate::beat_edit::execute(state, &args, false)
+                .await.map_err(|e| format!("{e:#}"))?;
+            Ok(text_content(v))
+        }
         "scene_inspect" | "scene_create" | "scene_patch" | "scene_preview" | "scene_render" | "scene_job" => {
             let v = crate::motion_edit::execute(state, name, &args, false)
                 .await.map_err(|e| format!("{e:#}"))?;
@@ -2083,6 +2095,7 @@ async fn execute_mcp_tool(
             let store = state.store.lock().await;
             let p = &store.project;
             Ok(text_content(json!({
+                "projectId": p.id, "projectRev": store.project_rev, "beats": p.beats,
                 "name": p.name,
                 "width": p.width,
                 "height": p.height,
